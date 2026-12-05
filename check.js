@@ -1,7 +1,12 @@
 const BASE="/api";
 const MODELS=["deepseek-v4.1-flash","big-pickle","flint-40b","hy4-flash","iceman","mimo-v2.6-flash","nemotron-3.5-lightning","nemotron-3.5-super-vl","seaglass-alpha","subq-savant-1.4","tinsel-alpha"];
 const $=id=>document.getElementById(id);
-let model="deepseek-v4.1-flash",history=[],busy=false,ctrl=null,personality="MEKI DEFAULT";
+let model=localStorage.getItem("meki_selected_model")||"deepseek-v4.1-flash",history=[],busy=false,ctrl=null,personality="MEKI DEFAULT";
+let cur=null,chats=[],chatsLoaded=false;
+const activeTasks=new Map();
+function currentTask(){return cur?activeTasks.get(cur.id)||null:null}
+function refreshGenerationUI(){const t=currentTask();busy=!!t;ctrl=t?t.controller:null;$ ("send").disabled=false;setSendState(!!t);if(t){$("send").dataset.stop="1"}else delete $("send").dataset.stop;renderList()}
+function taskStatus(chat){return activeTasks.has(chat.id)}
 const PERSONAS = window.MEKI_CONFIG.PERSONAS;
 Object.keys(PERSONAS).forEach(name=>{const b=document.createElement("button");b.type="button";b.className="dd-item";b.dataset.person=name;b.setAttribute("role","option");b.innerHTML="<span>"+name+"</span><span></span>";b.onclick=()=>{personality=name;$("personLabel").textContent=name;document.querySelectorAll("[data-person]").forEach(x=>{const on=x.dataset.person===name;x.classList.toggle("on",on);x.lastChild.textContent=on?"✓":""});togglePerson(false);localStorage.setItem("meki_personality",name)};$("personMenu").appendChild(b)});
 function togglePerson(open){$("personality").classList.toggle("open",open);$("personBtn").setAttribute("aria-expanded",open)}
@@ -9,14 +14,14 @@ personality=localStorage.getItem("meki_personality")||"MEKI DEFAULT";if(!PERSONA
 $("personBtn").onclick=e=>{e.stopPropagation();togglePerson(!$("personality").classList.contains("open"))};
 
 function setModel(m){
-  model=m;$("ddLabel").textContent=m;
+  model=m;if(cur)cur.model=m;$("ddLabel").textContent=m;
   document.querySelectorAll(".dd-item").forEach(i=>{const on=i.dataset.m===m;i.classList.toggle("on",on);i.setAttribute("aria-selected",on);i.lastChild.textContent=on?"✓":""});
 }
 function toggleDD(open){$("dd").classList.toggle("open",open);$("ddBtn").setAttribute("aria-expanded",open)}
 MODELS.forEach(m=>{
   const b=document.createElement("button");b.type="button";b.className="dd-item";b.dataset.m=m;b.setAttribute("role","option");
   b.innerHTML="<span>"+m+"</span><span></span>";
-  b.onclick=()=>{toggleDD(false);if(m!==model){setModel(m);newChat()}};
+  b.onclick=()=>{toggleDD(false);if(m!==model)setModel(m)};
   $("ddMenu").appendChild(b);
 });
 $("ddBtn").onclick=e=>{e.stopPropagation();toggleDD(!$("dd").classList.contains("open"))};
@@ -113,8 +118,10 @@ function render(t,fin,ctx){
     if(!fin)return "<pre><code>"+esc(code)+"</code></pre>";
     const tk=info.split(/\s+/).filter(Boolean);let lang=(tk[0]||"").toLowerCase(),name=tk.slice(1).join("");
     if(!name&&/\.\w+$/.test(lang)){name=tk[0];lang=name.split(".").pop().toLowerCase()}
+    // Blok kode biasa (```js / ```html) tetap tampil sebagai teks kode.
+    // Kartu file hanya dibuat jika AI menyebut nama file secara eksplisit, mis. ```html index.html.
+    if(!name)return "<pre><code>"+esc(code)+"</code></pre>";
     const ext=EXT[lang]||(name.match(/\.(\w+)$/)||[])[1]||"txt";
-    if(!name)name=ext==="css"?"style.css":ext==="js"?"script.js":slug(ctx)+"."+ext;
     name=name.replace(/^[\/\\]+/,"").replace(/\.\.+[\/\\]/g,"");const base=name;let k=1;
     while(used[name]){k++;name=base.replace(/(\.\w+)?$/,"-"+k+"$1")}used[name]=1;
     const b={name,code,ext,grp};b.i=BL.push(b)-1;grp.push(b);
@@ -209,10 +216,10 @@ function addMsg(role,text,ctx,disp){
 }
 
 function readWithTimeout(reader,ms){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error("Server terlalu lama tidak mengirim respons. Coba kirim ulang atau ganti model.")),ms);reader.read().then(v=>{clearTimeout(timer);resolve(v)},e=>{clearTimeout(timer);reject(e)})})}
-async function getReply(msgs,bubble,sig,st,pre){
+async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
   pre=pre||"";
   st.full="";st.think="";st.raw="";st.finish="";st.done=false;st.cut=false;st.saw=false;
-  const post=lim=>fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},signal:sig,body:JSON.stringify(Object.assign({model,messages:msgs,stream:true},lim?{max_tokens:8192}:{}))});
+  const post=lim=>fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},signal:sig,body:JSON.stringify(Object.assign({model:selectedModel||model,messages:msgs,stream:true},lim?{max_tokens:tokenCap||8192}:{}))});
   let r=await post(true);
   if(r.status===400)r=await post(false);
   if(!r.ok)throw new Error("HTTP "+r.status+" "+(await r.text()).slice(0,200));
@@ -224,7 +231,7 @@ async function getReply(msgs,bubble,sig,st,pre){
     if(Array.isArray(d))d=d.map(x=>x.text||"").join("");
     const t=(c.delta&&(c.delta.reasoning_content||c.delta.reasoning))||(c.message&&(c.message.reasoning_content||c.message.reasoning))||"";
     if(t)st.think+=t;
-    if(d&&typeof d==="string"){st.full+=d;bubble.innerHTML=render(pre+st.full);scroll()}
+    if(d&&typeof d==="string"){st.full+=d;bubble.innerHTML=render(pre+st.full);if(onDelta)onDelta(pre+st.full);if(bubble.isConnected)scroll()}
     else if(t&&!st.full&&!pre){bubble.innerHTML='<span style="color:var(--mute)">Berpikir…</span>'}
   };
   const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
@@ -256,10 +263,10 @@ function finishBubble(bubble,text,st){
     bubble.insertAdjacentHTML("beforeend",'<div class="zipbar"><button type="button" data-act="cont">Lanjutkan jawaban (terpotong)</button></div>');
   scroll();
 }
-async function getReplyRetry(msgs,bubble,sig,st,pre){
+async function getReplyRetry(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
   let last;
   for(let attempt=0;attempt<2;attempt++){
-    try{return await getReply(msgs,bubble,sig,st,pre)}catch(err){
+    try{return await getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap)}catch(err){
       last=err;
       if(err.name==="AbortError"||attempt===1||/^HTTP 4\d\d/.test(err.message||""))throw err;
       bubble.innerHTML='<span style="color:var(--mute)">Koneksi terganggu, mencoba lagi…</span>';
@@ -313,68 +320,63 @@ function zipContext(file, query){
 }
 async function send(text,files){
   files=files||[];const imgs=files.filter(f=>f.kind==="image").map(f=>f.data),fileText=files.filter(f=>f.kind==="file").map(f=>"\n\n[FILE: "+f.name+"]\n"+(f.entries?zipContext(f,text):f.text)).join("");
-  if(busy||(!text.trim()&&!files.length))return;
-  busy=true;$("send").disabled=false;setSendState(true);$("send").dataset.stop="1";
-  if(!cur){cur={id:Date.now().toString(36),title:(text.trim()||"Foto").slice(0,40),model,msgs:history,unread:false};chats.unshift(cur)}
-  const chatRef=cur;chats=chats.filter(c=>c!==chatRef);chats.unshift(chatRef);chatRef.unread=false;
-  const typed=text.trim(),h=history;
-  const visibleFiles=files.filter(f=>f.kind==="file");
+  if((cur&&activeTasks.has(cur.id))||(!text.trim()&&!files.length))return;
+  if(!cur){cur={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),title:(text.trim()||"Foto").slice(0,40),model,msgs:history,unread:false};chats.unshift(cur)}
+  const chatRef=cur,h=chatRef.msgs,chatModel=chatRef.model||model,chatPersonality=personality;
+  chats=chats.filter(c=>c!==chatRef);chats.unshift(chatRef);chatRef.unread=false;
+  const typed=text.trim(),visibleFiles=files.filter(f=>f.kind==="file");
   addMsg("user",imgs.length?[{type:"text",text:typed+fileText}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):text+fileText,undefined,typed+(visibleFiles.length?"\n\nLampiran: "+visibleFiles.map(f=>f.name).join(", "):""));
-  renderList();
   const bubble=addMsg("assistant","");bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
-  const st={};ctrl=new AbortController();
+  const task={controller:new AbortController(),chat:chatRef,bubble};activeTasks.set(chatRef.id,task);refreshGenerationUI();
+  const st={},userMsg={role:"user",content:imgs.length?[{type:"text",text:(imgs.length?(typed||"Lihat foto ini dan kerjakan sesuai foto."):text)+fileText}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):(text+fileText),disp:typed+(visibleFiles.length?"\n\nLampiran: "+visibleFiles.map(f=>f.name).join(", "):"")},assistantMsg={role:"assistant",content:""};
+  h.push(userMsg,assistantMsg);
   try{
-    const opened=await openLinks(typed,bubble,ctrl.signal);
+    const opened=await openLinks(typed,bubble,task.controller.signal);
     const body=(imgs.length?(typed||"Lihat foto ini dan kerjakan sesuai foto."):text)+fileText+opened;
-    h.push({role:"user",content:imgs.length?[{type:"text",text:body}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):body,disp:typed+(visibleFiles.length?"\n\nLampiran: "+visibleFiles.map(f=>f.name).join(", "):"")});
+    userMsg.content=imgs.length?[{type:"text",text:body}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):body;
+    const update=content=>{assistantMsg.content=content;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==bubble)current.innerHTML=render(content);if(current)scroll()} };
     bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
-    const systemMsg={role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[personality]||PERSONAS["MEKI DEFAULT"])};
-    await getReplyRetry([systemMsg].concat(apiMsgs(h)),bubble,ctrl.signal,st);
+    const systemMsg={role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[chatPersonality]||PERSONAS["MEKI DEFAULT"])};
+    await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1))),bubble,task.controller.signal,st,undefined,chatModel,update);
     let out=st.full||st.think;
-    // Pencarian dilakukan setelah jawaban awal hanya jika AI mengaku tidak tahu atau pengguna meminta pencarian.
     if(out&&shouldSearchWeb(typed,out)){
-      const searched=await searchWeb(typed,ctrl.signal);
+      const searched=await searchWeb(typed,task.controller.signal);
       if(searched){
-        const firstAnswer=out,webSt={};
-        bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
+        const firstAnswer=out,webSt={};bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
         try{
-          await getReplyRetry([systemMsg].concat(apiMsgs(h),[{role:"user",content:"Berikut hasil pencarian web untuk pertanyaan saya. Periksa relevansinya, lalu berikan jawaban final yang akurat berdasarkan sumber. Jika sumber tidak cukup, katakan terus terang. Jangan menyebut limit, API, atau proses pencarian.\n"+searched}]),bubble,ctrl.signal,webSt);
-          if(webSt.full||webSt.think) {st.full=webSt.full;st.think=webSt.think;st.finish=webSt.finish;st.cut=webSt.cut;st.saw=webSt.saw;st.done=webSt.done;out=webSt.full||webSt.think;}
-          else {out=firstAnswer;st.full=firstAnswer;}
-        }catch(searchAnswerError){if(searchAnswerError.name==="AbortError")throw searchAnswerError;out=firstAnswer;st.full=firstAnswer;}
+          await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1)),[{role:"user",content:"Berikut hasil pencarian web untuk pertanyaan saya. Periksa relevansinya, lalu berikan jawaban final yang akurat berdasarkan sumber. Jika sumber tidak cukup, katakan terus terang. Jangan menyebut limit, API, atau proses pencarian.\n"+searched}]),bubble,task.controller.signal,webSt,undefined,chatModel,update);
+          if(webSt.full||webSt.think){st.full=webSt.full;st.think=webSt.think;st.finish=webSt.finish;st.cut=webSt.cut;st.saw=webSt.saw;st.done=webSt.done;out=webSt.full||webSt.think}else{out=firstAnswer;st.full=firstAnswer}
+        }catch(searchAnswerError){if(searchAnswerError.name==="AbortError")throw searchAnswerError;out=firstAnswer;st.full=firstAnswer}
       }
     }
-    if(out){h.push({role:"assistant",content:out});finishBubble(bubble,out,st.full?st:{})}
-    else{
-      h.pop();
-      bubble.innerHTML='<span style="color:var(--mute)">Server tidak mengirim jawaban untuk model ini. Coba kirim ulang atau ganti model.</span>'+(st.raw?'<div style="white-space:pre-wrap;font-size:11px;color:var(--mute);margin-top:6px">Respons mentah: '+esc(st.raw.slice(0,300))+'</div>':'');
-    }
+    if(out){assistantMsg.content=out;finishBubble(bubble,out,st)}
+    else{h.pop();h.pop();bubble.innerHTML='<span style="color:var(--mute)">Server tidak mengirim jawaban untuk model ini. Coba kirim ulang atau ganti model.</span>'+(st.raw?'<div style="white-space:pre-wrap;font-size:11px;color:var(--mute);margin-top:6px">Respons mentah: '+esc(st.raw.slice(0,300))+'</div>':'')}
   }catch(err){
-    if(err.name!=="AbortError"){bubble.remove();const lm=h[h.length-1];addMsg("error","Gagal: "+err.message+(lm&&Array.isArray(lm.content)?" Model ini mungkin belum mendukung foto, coba pilih model yang ada VL-nya (nemotron-3.5-super-vl).":""));h.pop()}
-    else if(st.full){h.push({role:"assistant",content:st.full});finishBubble(bubble,st.full,{cut:true})}
-    else{bubble.innerHTML='<span style="color:var(--mute)">Generasi dihentikan sebelum ada teks yang diterima.</span>';if(h.length&&h[h.length-1].role==="user"){} }
+    if(err.name!=="AbortError"){bubble.remove();const lm=h[h.length-1];addMsg("error","Gagal: "+err.message+(lm&&Array.isArray(lm.content)?" Model ini mungkin belum mendukung foto, coba pilih model yang ada VL-nya (nemotron-3.5-super-vl).":""));if(h[h.length-1]?.role==="assistant")h.pop();if(h[h.length-1]?.role==="user")h.pop()}
+    else if(st.full){const last=h[h.length-1];if(last&&last.role==="assistant")last.content=st.full;finishBubble(bubble,st.full,{cut:true})}
+    else{bubble.innerHTML='<span style="color:var(--mute)">Generasi dihentikan sebelum ada teks yang diterima.</span>';if(h[h.length-1]?.role==="assistant")h.pop()}
+  }finally{
+    activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!bubble.isConnected)openChat(chatRef.id);refreshGenerationUI();if(cur===chatRef)$ ("input").focus();
   }
-  busy=false;$("send").disabled=false;setSendState(false);delete $("send").dataset.stop;if(cur!==chatRef||document.hidden)chatRef.unread=true;save();$("input").focus();
 }
 async function cont(el){
-  if(busy)return;
-  const h=history,last=h[h.length-1];if(!last||last.role!=="assistant")return;
-  busy=true;$("send").disabled=false;setSendState(true);$("send").dataset.stop="1";
-  const base=last.content,st={};ctrl=new AbortController();
-  const b=el.querySelector('[data-act="cont"]');if(b)b.parentElement.remove();
-  el.insertAdjacentHTML("beforeend",'<span class="dots"></span>');
-  const msgs=[{role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[personality]||PERSONAS["MEKI DEFAULT"])}].concat(apiMsgs(h),[{role:"user",content:"Jawabanmu di atas terpotong. Lanjutkan tepat dari karakter terakhir tanpa mengulang apa pun dan tanpa kata pengantar. Kalau terpotong di dalam code block, langsung lanjutkan kodenya tanpa membuka code block baru."}]);
+  const chatRef=cur,h=history,last=h[h.length-1];if(!chatRef||activeTasks.has(chatRef.id)||!last||last.role!=="assistant")return;
+  const task={controller:new AbortController(),chat:chatRef,bubble:el};activeTasks.set(chatRef.id,task);refreshGenerationUI();
+  const base=last.content,st={},chatModel=chatRef.model||model,chatPersonality=personality;
+  const b=el.querySelector('[data-act="cont"]');if(b)b.parentElement.remove();el.insertAdjacentHTML("beforeend",'<span class="dots"></span>');
+  // Lanjutkan dengan konteks ringkas: jangan kirim seluruh riwayat/ZIP lagi.
+  // Cukup ekor jawaban yang terpotong + instruksi; ini mengurangi latensi dan payload.
+  const tail=base.length>14000?base.slice(-14000):base;
+  const msgs=[
+    {role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[chatPersonality]||PERSONAS["MEKI DEFAULT"])},
+    {role:"assistant",content:tail},
+    {role:"user",content:"Lanjutkan jawaban sebelumnya tepat dari karakter terakhir. Jangan mengulang, jangan memberi pengantar, dan jangan mengulang isi yang sudah ada. Jika sedang di dalam code block, lanjutkan isi blok yang sama tanpa membuka pagar kode baru. Jika jawaban sebenarnya sudah selesai, cukup akhiri secara wajar."}
+  ];
   const merge=()=>{let c=st.full||"";if((base.match(/```/g)||[]).length%2&&/^\s*```/.test(c))c=c.replace(/^\s*```[^\n]*\n/,"");return base+c};
-  try{
-    await getReplyRetry(msgs,el,ctrl.signal,st,base);
-    last.content=merge();finishBubble(el,last.content,st);
-  }catch(err){
-    if(err.name==="AbortError"){last.content=merge();finishBubble(el,last.content,{cut:true})}
-    else{finishBubble(el,base,{cut:true});addMsg("error","Gagal melanjutkan: "+err.message)}
-  }
-  busy=false;$("send").disabled=false;setSendState(false);delete $("send").dataset.stop;save();
+  try{await getReplyRetry(msgs,el,task.controller.signal,st,base,chatModel,partial=>{last.content=partial;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==el)current.innerHTML=render(partial)}},4096);last.content=merge();finishBubble(el,last.content,st)}
+  catch(err){if(err.name==="AbortError"){last.content=merge();finishBubble(el,last.content,{cut:true})}else{finishBubble(el,base,{cut:true});if(cur===chatRef)addMsg("error","Gagal melanjutkan: "+err.message)}}
+  finally{activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!el.isConnected)openChat(chatRef.id);refreshGenerationUI()}
 }
-
 function autosize(){const t=$("input");t.style.height="auto";t.style.height=Math.min(t.scrollHeight,140)+"px"}
 const chatPane=$("chat"),scrollBtn=$("scrollBottom");
 function updateScrollButton(){const gap=chatPane.scrollHeight-chatPane.scrollTop-chatPane.clientHeight;scrollBtn.classList.toggle("show",gap>180)}
@@ -434,7 +436,6 @@ const handleFiles=async e=>{
         const entries=await readZip(f);
         const readable=entries.filter(x=>x.text).length;
         pend.push({kind:"file",name:f.name,entries,text:"ZIP berhasil diindeks: "+entries.length+" entri, "+readable+" file teks/kode terbaca. Isi lengkap tidak dimasukkan sekaligus; AI memilih potongan relevan saat pesan dikirim.",size:f.size});
-        notify("ZIP diindeks: "+entries.length+" entri, "+readable+" file teks terbaca.","success");
       }else if(/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php|csv)$/i.test(f.name)||/^text\//.test(f.type)){
         if(f.size>1000000)throw Error("File teks/kode maksimal 1 MB agar proses tetap cepat.");
         pend.push({kind:"file",name:f.name,text:await f.text(),size:f.size});
@@ -454,20 +455,20 @@ function setSendState(stopping){
   if(stopping){b.setAttribute("aria-label","Stop generating");b.title="Stop generating";$("sendIcon").innerHTML='<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>';}
   else{b.setAttribute("aria-label","Kirim");b.title="Kirim";$("sendIcon").innerHTML='<path d="M12 19V5M5 12l7-7 7 7"/>';}
 }
-$("send").onclick=e=>{if(busy&&ctrl){ctrl.abort();$("send").disabled=true;$("send").title="Menghentikan…"}};
-$("form").onsubmit=e=>{e.preventDefault();if(busy){if(ctrl)ctrl.abort();return}const t=$("input").value;if(!t.trim()&&!pend.length)return;const files=pend.slice();pend=[];renderThumbs();$("input").value="";autosize();send(t,files)};
+$("send").onclick=e=>{const task=currentTask();if(task){task.controller.abort();$("send").disabled=true;$("send").title="Menghentikan…"}};
+$("form").onsubmit=e=>{e.preventDefault();if(currentTask())return;const t=$("input").value;if(!t.trim()&&!pend.length)return;const files=pend.slice();pend=[];renderThumbs();$("input").value="";autosize();send(t,files)};
 $("input").addEventListener("input",autosize);
 $("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();$("form").requestSubmit()}});
-let cur=null,chats=[];
 try{chats=JSON.parse(localStorage.getItem("meki_chats")||"[]")}catch(e){chats=[]}
+chatsLoaded=true;
 function save(){chats=chats.filter(c=>c.msgs.length);if(chats.length>50)chats.length=50;try{localStorage.setItem("meki_chats",JSON.stringify(chats.map(c=>({id:c.id,title:c.title,model:c.model,pinned:!!c.pinned,msgs:c.msgs.map(m=>typeof m.content==="string"?m:{role:m.role,content:txt(m.content)+"\n[foto tidak tersimpan]",disp:m.disp})}))))}catch(e){}renderList()}
 function openDrawer(o){$("drawer").classList.toggle("open",o);$("scrim").classList.toggle("open",o)}
-function newChat(){if(ctrl)ctrl.abort();history=[];cur=null;showEmpty();openDrawer(false);renderList()}
-function openChat(id){const c=chats.find(x=>x.id===id);if(!c)return;if(ctrl&&busy)return;cur=c;c.unread=false;history=c.msgs;setModel(c.model);$("chat").innerHTML="";let lu="";c.msgs.forEach(m=>{if(m.role==="user")lu=m.disp!=null?m.disp:txt(m.content);addMsg(m.role,m.content,lu,m.disp)});openDrawer(false);renderList();scroll()}
-function delChat(id){chats=chats.filter(c=>c.id!==id);if(cur&&cur.id===id){if(ctrl)ctrl.abort();history=[];cur=null;showEmpty()}save()}
+function newChat(){history=[];cur=null;showEmpty();openDrawer(false);setModel(model);refreshGenerationUI()}
+function openChat(id){const c=chats.find(x=>x.id===id);if(!c)return;cur=c;c.unread=false;history=c.msgs;setModel(c.model||model);$("chat").innerHTML="";let lu="";c.msgs.forEach(m=>{if(m.role==="user")lu=m.disp!=null?m.disp:txt(m.content);const node=addMsg(m.role,m.content,lu,m.disp);if(m.role==="assistant"&&!m.content&&activeTasks.has(c.id))node.innerHTML="<span class=\"dots\"><i></i><i></i><i></i></span>"});openDrawer(false);refreshGenerationUI();scroll()}
+function delChat(id){const task=activeTasks.get(id);if(task)task.controller.abort();activeTasks.delete(id);chats=chats.filter(c=>c.id!==id);if(cur&&cur.id===id){history=[];cur=null;showEmpty();refreshGenerationUI()}save()}
 function renderList(){
   const items=chats.filter(c=>c.msgs.length).sort((a,b)=>(Number(!!b.pinned)-Number(!!a.pinned)));
-  $("list").innerHTML=items.length?items.map(c=>'<div class="item'+(c.pinned?' pinned':'')+(cur&&cur.id===c.id?' on':'')+'"><button type="button" class="it-pin" data-pin="'+c.id+'" title="'+(c.pinned?"Lepas pin":"Pin riwayat")+'">'+(c.pinned?"★":"☆")+'</button><button type="button" class="it-main" data-open="'+c.id+'">'+esc(c.title)+'</button>'+(busy&&cur===c?'<span class="item-status typing" aria-label="AI sedang mengetik"><span class="dots"><i></i><i></i><i></i></span></span>':c.unread?'<span class="item-status" aria-label="Jawaban baru">●</span>':'')+'<button type="button" class="it-del" data-del="'+c.id+'" aria-label="Hapus chat">✕</button></div>').join(""):'<p class="dr-empty">Belum ada riwayat.</p>';
+  $("list").innerHTML=items.length?items.map(c=>'<div class="item'+(c.pinned?' pinned':'')+(cur&&cur.id===c.id?' on':'')+'"><button type="button" class="it-pin" data-pin="'+c.id+'" title="'+(c.pinned?"Lepas pin":"Pin riwayat")+'">'+(c.pinned?"★":"☆")+'</button><button type="button" class="it-main" data-open="'+c.id+'">'+esc(c.title)+'</button>'+(taskStatus(c)?'<span class="item-status typing" aria-label="AI sedang mengetik"><span class="dots"><i></i><i></i><i></i></span></span>':c.unread?'<span class="item-status" aria-label="Jawaban baru">●</span>':'')+'<button type="button" class="it-del" data-del="'+c.id+'" aria-label="Hapus chat">✕</button></div>').join(""):'<p class="dr-empty">Belum ada riwayat.</p>';
 }
 $("list").onclick=e=>{const o=e.target.closest("[data-open]"),d=e.target.closest("[data-del]"),p=e.target.closest("[data-pin]");if(p){const c=chats.find(x=>x.id===p.dataset.pin);if(c)c.pinned=!c.pinned;save()}else if(o)openChat(o.dataset.open);else if(d)delChat(d.dataset.del)};
 $("menuBtn").onclick=()=>openDrawer(true);
