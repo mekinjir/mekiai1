@@ -287,8 +287,32 @@ async function openLinks(text,bubble,sig){
   }
   return out;
 }
+function zipContext(file, query){
+  if(!file.entries)return file.text||"";
+  const entries=file.entries;
+  const q=(query||"").toLowerCase();
+  const terms=[...new Set((q.match(/[a-z0-9_$.-]{2,}/g)||[]).filter(w=>!STOP.has(w)))];
+  const chunks=[];
+  for(const entry of entries){
+    if(!entry.text)continue;
+    const content=entry.text;
+    const parts=[];
+    for(let i=0;i<content.length;i+=2800)parts.push(content.slice(i,i+2800));
+    for(let i=0;i<parts.length;i++){
+      const sample=(entry.name+"\n"+parts[i]).toLowerCase();
+      let score=0;
+      for(const term of terms){const re=new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"g");const m=sample.match(re);if(m)score+=Math.min(m.length,8)*(entry.name.toLowerCase().includes(term)?3:1)}
+      if(!terms.length)score=i===0?1:0;
+      chunks.push({name:entry.name,part:i+1,total:parts.length,text:parts[i],score});
+    }
+  }
+  chunks.sort((a,b)=>b.score-a.score);
+  const picked=chunks.slice(0,18).sort((a,b)=>entries.findIndex(e=>e.name===a.name)-entries.findIndex(e=>e.name===b.name)||a.part-b.part);
+  const index=entries.map(e=>e.name+(e.text?" [teks dibaca]":" [biner/tidak didukung]")).join("\n").slice(0,14000);
+  return "INDEX ZIP ("+entries.length+" entri):\n"+index+"\n\nPOTONGAN FILE PALING RELEVAN DENGAN PERTANYAAN (maksimal 18 potongan x 2800 karakter; minta nama file/fungsi tertentu untuk pembacaan lebih terarah):\n"+picked.map(c=>"\n--- "+c.name+" [bagian "+c.part+"/"+c.total+"] ---\n"+c.text).join("\n");
+}
 async function send(text,files){
-  files=files||[];const imgs=files.filter(f=>f.kind==="image").map(f=>f.data),fileText=files.filter(f=>f.kind==="file").map(f=>"\n\n[FILE: "+f.name+"]\n"+f.text).join("");
+  files=files||[];const imgs=files.filter(f=>f.kind==="image").map(f=>f.data),fileText=files.filter(f=>f.kind==="file").map(f=>"\n\n[FILE: "+f.name+"]\n"+(f.entries?zipContext(f,text):f.text)).join("");
   if(busy||(!text.trim()&&!files.length))return;
   busy=true;$("send").disabled=false;setSendState(true);$("send").dataset.stop="1";
   if(!cur){cur={id:Date.now().toString(36),title:(text.trim()||"Foto").slice(0,40),model,msgs:history,unread:false};chats.unshift(cur)}
@@ -361,7 +385,40 @@ const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition
 if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="id-ID";recognition.interimResults=true;recognition.continuous=true;recognition.onresult=e=>{let finalText="",interim="";for(let i=e.resultIndex;i<e.results.length;i++){const part=e.results[i][0].transcript;if(e.results[i].isFinal)finalText+=part;else interim+=part;}if(finalText){$("input").value=($("input").value+" "+finalText).trim();autosize()}$("input").placeholder=interim||"Tulis pesan…"};recognition.onerror=()=>stopDictation();recognition.onend=()=>stopDictation();}
 function stopDictation(){listening=false;$("micBtn").classList.remove("recording");$("micBtn").title="Dikte suara";$("input").placeholder="Tulis pesan…";if(recognition){try{recognition.stop()}catch(e){}}}
 $("micBtn").onclick=()=>{if(!recognition){notify("Dikte suara belum didukung browser ini. Coba Chrome versi terbaru.","warning");return}if(listening){stopDictation();return}try{listening=true;$("micBtn").classList.add("recording");$("micBtn").title="Hentikan dikte";recognition.start()}catch(e){stopDictation();notify("Mikrofon tidak bisa dimulai. Periksa izin mikrofon browser.","warning")}};
-async function readZip(file){const buf=await file.arrayBuffer(),v=new DataView(buf),out=[];let off=0;while(off+30<buf.byteLength&&v.getUint32(off,true)===0x04034b50){const method=v.getUint16(off+8,true),cs=v.getUint32(off+18,true),nl=v.getUint16(off+26,true),el=v.getUint16(off+28,true),name=new TextDecoder().decode(new Uint8Array(buf,off+30,nl)),start=off+30+nl+el;if(!cs||start+cs>buf.byteLength)break;let data=new Uint8Array(buf,start,cs);try{if(method===8){const ds=new DecompressionStream("deflate-raw"),stream=new Blob([data]).stream().pipeThrough(ds);data=new Uint8Array(await new Response(stream).arrayBuffer())}if(method===0&&/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php)$/i.test(name)&&data.length<500000)out.push({name,text:new TextDecoder().decode(data)})}catch(e){}off=start+cs}return out}
+async function readZip(file){
+  if(file.size>100*1024*1024)throw Error("ZIP maksimal 100 MB untuk pemrosesan di browser.");
+  const buf=await file.arrayBuffer(),v=new DataView(buf),bytes=new Uint8Array(buf),out=[];
+  const min=Math.max(0,buf.byteLength-65557);let eocd=-1;
+  for(let p=buf.byteLength-22;p>=min;p--){if(v.getUint32(p,true)===0x06054b50){eocd=p;break}}
+  if(eocd<0)throw Error("Struktur ZIP tidak valid atau arsip ZIP64 belum didukung.");
+  const count=v.getUint16(eocd+10,true),cdSize=v.getUint32(eocd+12,true),cdOff=v.getUint32(eocd+16,true);
+  if(count===0xffff||cdSize===0xffffffff||cdOff===0xffffffff)throw Error("ZIP64 belum didukung. Pecah ZIP menjadi beberapa arsip ZIP biasa.");
+  if(count>5000)throw Error("ZIP berisi lebih dari 5.000 entri. Pecah menjadi beberapa ZIP.");
+  if(cdOff+cdSize>buf.byteLength)throw Error("Central directory ZIP rusak.");
+  let off=cdOff,totalExpanded=0;
+  const decoder=new TextDecoder("utf-8");
+  for(let n=0;n<count;n++){
+    if(off+46>buf.byteLength||v.getUint32(off,true)!==0x02014b50)throw Error("Entri ZIP tidak valid.");
+    const flags=v.getUint16(off+8,true),method=v.getUint16(off+10,true),cs=v.getUint32(off+20,true),us=v.getUint32(off+24,true),nl=v.getUint16(off+28,true),el=v.getUint16(off+30,true),cl=v.getUint16(off+32,true),local=v.getUint32(off+42,true);
+    const name=decoder.decode(bytes.subarray(off+46,off+46+nl));off+=46+nl+el+cl;
+    if(!name||name.endsWith("/"))continue;
+    const entry={name,text:""};out.push(entry);
+    if(flags&1||!(method===0||method===8))continue;
+    if(!/\.(txt|md|js|jsx|ts|tsx|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|h|cpp|hpp|php|csv|go|rs|kt|rb|vue|svelte|env|toml|ini|gradle|dart|swift|ipynb)$/i.test(name))continue;
+    if(us>10*1024*1024||totalExpanded+us>200*1024*1024)continue;
+    if(local+30>buf.byteLength||v.getUint32(local,true)!==0x04034b50)continue;
+    const lnl=v.getUint16(local+26,true),lel=v.getUint16(local+28,true),start=local+30+lnl+lel;
+    if(start+cs>buf.byteLength)continue;
+    try{
+      let data=bytes.slice(start,start+cs);
+      if(method===8){const ds=new DecompressionStream("deflate-raw");data=new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer())}
+      if(data.length!==us)continue;
+      totalExpanded+=data.length;
+      entry.text=decoder.decode(data);
+    }catch(err){entry.text=""}
+  }
+  return out;
+}
 function toggleAttachMenu(force){const menu=$("attachMenu"),open=force===undefined?menu.hidden:force;menu.hidden=!open;$("attBtn").setAttribute("aria-expanded",String(open));}
 $("attBtn").onclick=()=>toggleAttachMenu();
 $("photoChoice").onclick=()=>{toggleAttachMenu(false);$("photo").click()};
@@ -375,7 +432,9 @@ const handleFiles=async e=>{
         pend.push({kind:"image",name:f.name,data:await shrink(f)});
       }else if(/\.zip$/i.test(f.name)){
         const entries=await readZip(f);
-        pend.push({kind:"file",name:f.name,text:entries.length?"ZIP berisi file berikut:\n"+entries.map(x=>"\n--- "+x.name+" ---\n"+x.text).join("\n").slice(0,180000):"File ZIP dilampirkan. Isi arsip tidak dapat dibaca oleh browser ini.",size:f.size});
+        const readable=entries.filter(x=>x.text).length;
+        pend.push({kind:"file",name:f.name,entries,text:"ZIP berhasil diindeks: "+entries.length+" entri, "+readable+" file teks/kode terbaca. Isi lengkap tidak dimasukkan sekaligus; AI memilih potongan relevan saat pesan dikirim.",size:f.size});
+        notify("ZIP diindeks: "+entries.length+" entri, "+readable+" file teks terbaca.","success");
       }else if(/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php|csv)$/i.test(f.name)||/^text\//.test(f.type)){
         if(f.size>1000000)throw Error("File teks/kode maksimal 1 MB agar proses tetap cepat.");
         pend.push({kind:"file",name:f.name,text:await f.text(),size:f.size});
