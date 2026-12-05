@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meki AI</title>
+<style>
+:root{--bg:#f3f5f4;--panel:#fff;--ink:#16211d;--mute:#6b7a74;--line:#dde3e0;--me:#1f4d3f;--meink:#f2faf6;--bot:#fff;--acc:#1f4d3f;--code:#101714;--codeink:#d7efe3}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1512;--panel:#161e1a;--ink:#e6efe9;--mute:#8a9a93;--line:#26322c;--me:#2d6b57;--meink:#f2faf6;--bot:#1b2520;--acc:#2d6b57;--code:#0a0f0d;--codeink:#cfeede}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top,0px));background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;font-weight:650;white-space:nowrap}
+.dd{position:relative;margin-left:auto;min-width:0}
+.dd-btn{display:flex;align-items:center;gap:6px;max-width:52vw;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font:inherit;font-size:13px;color:inherit;cursor:pointer}
+.dd-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dd-btn svg{flex:none;transition:transform .15s}
+.dd.open .dd-btn svg{transform:rotate(180deg)}
+.dd-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:min(260px,80vw);max-height:60vh;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.dd.open .dd-menu{display:block}
+.dd-item{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:9px 10px;font:inherit;font-size:14px;color:inherit;cursor:pointer}
+.dd-item:hover,.dd-item:focus-visible{background:var(--bg)}
+.dd-item.on{color:var(--acc);font-weight:600}
+@media(prefers-color-scheme:dark){.dd-item.on{color:#5fc2a0}}
+.ib{flex:none;background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;font:inherit;color:inherit}
+#chat{flex:1;overflow-y:auto;padding:16px 12px;display:flex;flex-direction:column;gap:12px}
+.empty{margin:auto;text-align:center;color:var(--mute);max-width:320px}
+.empty b{display:block;color:var(--ink);font-size:18px;margin-bottom:4px}
+.msg{max-width:min(720px,88%);padding:10px 13px;border-radius:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.user{align-self:flex-end;background:var(--me);color:var(--meink);border-bottom-right-radius:4px}
+.msg.assistant{align-self:flex-start;background:var(--bot);border:1px solid var(--line);border-bottom-left-radius:4px}
+.msg.error{align-self:center;background:#fdecea;color:#8a1c12;border:1px solid #f3b8b1;font-size:13px}
+.msg pre{background:var(--code);color:var(--codeink);padding:10px;border-radius:8px;overflow-x:auto;margin:8px 0;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+.msg code{font:13px ui-monospace,Menlo,Consolas,monospace;background:rgba(127,127,127,.18);padding:1px 5px;border-radius:4px}
+.msg pre code{background:none;padding:0}
+.dots::after{content:"●";animation:b 1s infinite;color:var(--mute)}
+@keyframes b{50%{opacity:.2}}
+@media(prefers-reduced-motion:reduce){.dots::after{animation:none}}
+form{display:flex;gap:8px;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));background:var(--panel);border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;max-height:140px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;outline:none}
+textarea:focus,button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+#send{background:var(--acc);color:#fff;border:0;border-radius:12px;padding:0 18px;cursor:pointer;font:inherit;font-weight:600}
+#send:disabled{opacity:.5;cursor:default}
+</style>
+</head>
+<body>
+<header>
+  <h1>Meki AI</h1>
+  <div class="dd" id="dd">
+    <button class="dd-btn" id="ddBtn" type="button" aria-haspopup="listbox" aria-expanded="false"><span id="ddLabel"></span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 4l4 4 4-4"/></svg></button>
+    <div class="dd-menu" id="ddMenu" role="listbox"></div>
+  </div>
+  <button class="ib" id="newBtn" type="button">Baru</button>
+</header>
+<div id="chat"></div>
+<form id="form">
+  <textarea id="input" rows="1" placeholder="Tulis pesan…" autocomplete="off"></textarea>
+  <button id="send" type="submit">Kirim</button>
+</form>
+
+<script>
+const BASE="/api";
+const MODELS=["big-pickle","deepseek-v4.1-flash","flint-40b","hy4-flash","iceman","mimo-v2.6-flash","nemotron-3.5-lightning","nemotron-3.5-super-vl","seaglass-alpha","subq-savant-1.4","tinsel-alpha"];
+const $=id=>document.getElementById(id);
+let model=MODELS[0],history=[],busy=false,ctrl=null;
+
+function setModel(m){
+  model=m;$("ddLabel").textContent=m;
+  document.querySelectorAll(".dd-item").forEach(i=>{const on=i.dataset.m===m;i.classList.toggle("on",on);i.setAttribute("aria-selected",on);i.lastChild.textContent=on?"✓":""});
+}
+function toggleDD(open){$("dd").classList.toggle("open",open);$("ddBtn").setAttribute("aria-expanded",open)}
+MODELS.forEach(m=>{
+  const b=document.createElement("button");b.type="button";b.className="dd-item";b.dataset.m=m;b.setAttribute("role","option");
+  b.innerHTML="<span>"+m+"</span><span></span>";
+  b.onclick=()=>{setModel(m);toggleDD(false)};
+  $("ddMenu").appendChild(b);
+});
+$("ddBtn").onclick=e=>{e.stopPropagation();toggleDD(!$("dd").classList.contains("open"))};
+document.addEventListener("click",e=>{if(!$("dd").contains(e.target))toggleDD(false)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")toggleDD(false)});
+setModel(model);
+
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function render(t){
+  return t.split(/```/).map((p,i)=>{
+    if(i%2){const n=p.indexOf("\n");return "<pre><code>"+esc((n>-1?p.slice(n+1):p).replace(/\n$/,""))+"</code></pre>"}
+    return esc(p).replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>");
+  }).join("");
+}
+const scroll=()=>{$("chat").scrollTop=$("chat").scrollHeight};
+function showEmpty(){$("chat").innerHTML='<div class="empty"><b>Mau ngobrol apa?</b>Pilih model di atas, lalu tulis pesan.</div>'}
+function addMsg(role,text){
+  const e=$("chat").querySelector(".empty");if(e)e.remove();
+  const d=document.createElement("div");d.className="msg "+role;
+  d.innerHTML=role==="assistant"?render(text):esc(text);
+  $("chat").appendChild(d);scroll();return d;
+}
+
+async function send(text){
+  if(busy||!text.trim())return;
+  busy=true;$("send").disabled=true;
+  history.push({role:"user",content:text});addMsg("user",text);
+  const bubble=addMsg("assistant","");bubble.innerHTML='<span class="dots"></span>';
+  let full="";ctrl=new AbortController();
+  try{
+    const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},signal:ctrl.signal,body:JSON.stringify({model,messages:history,stream:true})});
+    if(!r.ok)throw new Error("HTTP "+r.status+" "+(await r.text()).slice(0,200));
+    if((r.headers.get("content-type")||"").includes("event-stream")){
+      const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+      for(;;){
+        const{done,value}=await rd.read();if(done)break;
+        buf+=dec.decode(value,{stream:true});
+        const lines=buf.split("\n");buf=lines.pop();
+        for(const l of lines){
+          const s=l.trim();if(!s.startsWith("data:"))continue;
+          const p=s.slice(5).trim();if(p==="[DONE]")continue;
+          try{const d=JSON.parse(p).choices?.[0]?.delta?.content;if(d){full+=d;bubble.innerHTML=render(full);scroll()}}catch(e){}
+        }
+      }
+    }else{
+      full=(await r.json()).choices?.[0]?.message?.content||"";bubble.innerHTML=render(full);
+    }
+    if(full)history.push({role:"assistant",content:full});
+    else bubble.textContent="(respons kosong)";
+  }catch(err){
+    bubble.remove();
+    if(err.name!=="AbortError"){addMsg("error","Gagal: "+err.message);history.pop()}
+    else if(full)history.push({role:"assistant",content:full});
+  }
+  busy=false;$("send").disabled=false;$("input").focus();
+}
+
+function autosize(){const t=$("input");t.style.height="auto";t.style.height=Math.min(t.scrollHeight,140)+"px"}
+$("form").onsubmit=e=>{e.preventDefault();const t=$("input").value;$("input").value="";autosize();send(t)};
+$("input").addEventListener("input",autosize);
+$("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();$("form").requestSubmit()}});
+$("newBtn").onclick=()=>{if(ctrl)ctrl.abort();history=[];showEmpty()};
+showEmpty();
+</script>
+</body>
+</html>
