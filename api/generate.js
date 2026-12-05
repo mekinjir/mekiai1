@@ -16,11 +16,23 @@ function storageFrom() {
 }
 function key(id, suffix) { return 'meki:job:' + safeId(id) + ':' + suffix; }
 async function kvRequest(s, method, k, body) {
-  let endpoint, options = { headers: { Authorization: 'Bearer ' + s.token } };
-  if (method === 'GET') endpoint = '/get/' + encodeURIComponent(k);
-  else if (method === 'POST') { endpoint = '/set/' + encodeURIComponent(k) + '/' + encodeURIComponent(body); }
-  else if (method === 'DELETE') endpoint = '/del/' + encodeURIComponent(k);
-  else throw new Error('Operasi Redis tidak dikenal');
+  const headers = { Authorization: 'Bearer ' + s.token };
+  let endpoint;
+  let options = { method: 'GET', headers };
+  if (method === 'GET') {
+    endpoint = '/get/' + encodeURIComponent(k);
+  } else if (method === 'POST') {
+    // Kirim SET sebagai command JSON ke REST root. Format /set/key/value
+    // bisa gagal diparse Upstash untuk value panjang/ter-encode dan memicu
+    // ERR wrong number of arguments for 'set' command.
+    endpoint = '';
+    headers['Content-Type'] = 'application/json';
+    options = { method: 'POST', headers, body: JSON.stringify(['SET', k, String(body)]) };
+  } else if (method === 'DELETE') {
+    endpoint = '/del/' + encodeURIComponent(k);
+  } else {
+    throw new Error('Operasi Redis tidak dikenal');
+  }
   const r = await fetch(s.url + endpoint, options);
   const data = await r.json().catch(() => ({}));
   if (method === 'GET' && data.result == null) return null;
