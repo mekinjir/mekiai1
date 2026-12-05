@@ -3,7 +3,7 @@ const { waitUntil } = require('@vercel/functions');
 const privateConfig = require('./config').redis;
 const HOST = 'ai.saria.my.id';
 const PATH = '/v1/chat/completions';
-const API_KEY = require('./config').ai.apiKey;
+const API_KEY = require('./chat').apiKey || ''; // gunakan API key yang sama dari api/chat.js
 const TTL = 2592000;
 const safeId = id => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
 function storageFrom() {
@@ -78,7 +78,7 @@ function extractText(choice) {
 async function runJob(s, id, payload) {
   let job = await readJob(s, id);
   if (!job || job.status === 'cancelled') return;
-  let content = job.content || '', finish = job.finish || null, lastWrite = Date.now();
+  let content = job.content || '', finish = job.finish || null, lastWrite = Date.now(), lastCancelCheck = 0;
   const persist = async status => {
     const current = await readJob(s, id);
     if (current && current.status === 'cancelled') return false;
@@ -87,11 +87,13 @@ async function runJob(s, id, payload) {
     return true;
   };
   try {
+    if (!API_KEY || API_KEY === 'ISI_API_KEY_AI_DI_SINI') throw new Error('API key AI belum diisi di api/chat.js.');
     const headers = { 'Content-Type': 'application/json' };
     if (API_KEY) headers.Authorization = 'Bearer ' + API_KEY;
     const requestBody = { model: payload.model, messages: payload.messages, stream: true, max_tokens: payload.max_tokens || 8192 };
     const upstream = await new Promise((resolve, reject) => {
       const r = https.request({ hostname: HOST, port: 443, path: PATH, method: 'POST', headers }, res => resolve(res));
+      r.setTimeout(120000, () => r.destroy(new Error('Provider terlalu lama tidak merespons (timeout 120 detik).')));
       r.on('error', reject); r.end(JSON.stringify(requestBody));
     });
     if ((upstream.statusCode || 500) >= 400) {
@@ -100,8 +102,13 @@ async function runJob(s, id, payload) {
     }
     let buffer = '';
     for await (const chunk of upstream) {
-      const current = await readJob(s, id);
-      if (current && current.status === 'cancelled') { upstream.destroy(); return; }
+      // Jangan membaca seluruh job dari Redis untuk setiap potongan SSE.
+      // Itu membuat respons makin lambat saat jawaban sudah panjang.
+      if (Date.now() - lastCancelCheck > 5000) {
+        lastCancelCheck = Date.now();
+        const current = await kvRequest(s, 'GET', key(id, 'meta'));
+        if (current) { try { if (JSON.parse(current).status === 'cancelled') { upstream.destroy(); return; } } catch (_) {} }
+      }
       buffer += chunk.toString('utf8');
       const lines = buffer.split(/\r?\n/); buffer = lines.pop() || '';
       for (const line of lines) {
@@ -109,11 +116,11 @@ async function runJob(s, id, payload) {
         const data = item.slice(5).trim(); if (!data || data === '[DONE]') continue;
         try { const j = JSON.parse(data), c = j.choices && j.choices[0]; if (c) { if (c.finish_reason) finish = c.finish_reason; const t = extractText(c); if (t) content += t; } } catch (_) {}
       }
-      if (Date.now() - lastWrite > 1200) { lastWrite = Date.now(); if (!(await persist('running'))) { upstream.destroy(); return; } }
+      if (Date.now() - lastWrite > 3000) { lastWrite = Date.now(); if (!(await persist('running'))) { upstream.destroy(); return; } }
     }
     if (!content.trim()) {
       const fallbackHeaders = { 'Content-Type': 'application/json' }; if (API_KEY) fallbackHeaders.Authorization = 'Bearer ' + API_KEY;
-      const fallback = await new Promise((resolve,reject)=>{const r=https.request({hostname:HOST,port:443,path:PATH,method:'POST',headers:fallbackHeaders},res=>resolve(res));r.on('error',reject);r.end(JSON.stringify({...payload,stream:false}));});
+      const fallback = await new Promise((resolve,reject)=>{const r=https.request({hostname:HOST,port:443,path:PATH,method:'POST',headers:fallbackHeaders},res=>resolve(res));r.setTimeout(120000,()=>r.destroy(new Error('Provider terlalu lama tidak merespons (timeout 120 detik).')));r.on('error',reject);r.end(JSON.stringify({...payload,stream:false}));});
       const chunks=[]; for await(const c of fallback) chunks.push(c);
       const j=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}'); const c=j.choices&&j.choices[0]; content=extractText(c); finish=c&&c.finish_reason||finish;
     }
