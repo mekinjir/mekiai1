@@ -10,4 +10,3 @@ module.exports = async function (req, res) {
 };
 
 module.exports.redis = redis;
-module.exports.ai = ai;
