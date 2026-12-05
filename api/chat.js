@@ -1,5 +1,3 @@
-const https = require('https');
-
 const HOST = 'ai.saria.my.id';
 const PATH = '/v1/chat/completions';
 const API_KEY = 'sk-local-e0e6128ceb57c153bb14daefbf513400852f75204d681522'; // contoh: 'sk-xxxx' (gunakan key provider yang valid)
