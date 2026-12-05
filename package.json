@@ -1,8 +1,5 @@
 {
-  "name": "meki-ai-upstash-config-proxy",
-  "version": "1.3.0",
-  "private": true,
-  "dependencies": {
-    "@vercel/functions": "^2.0.0"
-  }
+  "name": "meki-ai",
+  "version": "1.4.0",
+  "private": true
 }
