@@ -1,8 +1,8 @@
 const BASE="/api";
-const MODELS=["big-pickle","deepseek-v4.1-flash","flint-40b","hy4-flash","iceman","mimo-v2.6-flash","nemotron-3.5-lightning","nemotron-3.5-super-vl","seaglass-alpha","subq-savant-1.4","tinsel-alpha"];
+const MODELS=["deepseek-v4.1-flash","big-pickle","flint-40b","hy4-flash","iceman","mimo-v2.6-flash","nemotron-3.5-lightning","nemotron-3.5-super-vl","seaglass-alpha","subq-savant-1.4","tinsel-alpha"];
 const $=id=>document.getElementById(id);
-let model=MODELS[0],history=[],busy=false,ctrl=null,personality="MEKI DEFAULT";
-const PERSONAS={"MEKI DEFAULT":"Jawab jelas, ramah, dan seimbang.",FRIENDLY:"Gunakan gaya santai, akrab, dan mudah dipahami tanpa berlebihan.",PROFESSIONAL:"Gunakan bahasa profesional, terstruktur, dan sopan.",CODING:"Fokus pada pemrograman. Berikan solusi lengkap, kode rapi, dan jelaskan bagian penting.",DEVELOPER:"Bertindak sebagai asisten developer. Utamakan debugging, analisis teknis, dan langkah implementasi yang akurat.",CREATIVE:"Bantu menghasilkan ide segar, kreatif, dan orisinal.",STUDY:"Jelaskan materi secara bertahap, sederhana, dan mendukung proses belajar."};
+let model="deepseek-v4.1-flash",history=[],busy=false,ctrl=null,personality="MEKI DEFAULT";
+const PERSONAS = window.MEKI_CONFIG.PERSONAS;
 Object.keys(PERSONAS).forEach(name=>{const b=document.createElement("button");b.type="button";b.className="dd-item";b.dataset.person=name;b.setAttribute("role","option");b.innerHTML="<span>"+name+"</span><span></span>";b.onclick=()=>{personality=name;$("personLabel").textContent=name;document.querySelectorAll("[data-person]").forEach(x=>{const on=x.dataset.person===name;x.classList.toggle("on",on);x.lastChild.textContent=on?"✓":""});togglePerson(false);localStorage.setItem("meki_personality",name)};$("personMenu").appendChild(b)});
 function togglePerson(open){$("personality").classList.toggle("open",open);$("personBtn").setAttribute("aria-expanded",open)}
 personality=localStorage.getItem("meki_personality")||"MEKI DEFAULT";if(!PERSONAS[personality])personality="MEKI DEFAULT";$("personLabel").textContent=personality;document.querySelector('[data-person="'+personality+'"]')?.classList.add("on");document.querySelector('[data-person="'+personality+'"]').lastChild.textContent="✓";
@@ -25,56 +25,102 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")toggleDD(false)});
 setModel(model);
 
 const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let toastTimer=null;
+function notify(message,type="info"){const el=$("mekiToast");if(!el)return;el.textContent=String(message);el.dataset.type=type;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),3800)}
 const scroll=()=>{$("chat").scrollTop=$("chat").scrollHeight};
-const SYSTEM="Kamu adalah Meki AI, asisten AI yang ramah dan membantu, dikembangkan oleh Mekinjir. Jika pengguna bertanya tentang fitur eksklusif atau identitas developer, jelaskan bahwa informasi resmi tersedia pada panel MEKINJIR EXCLUSIVE di menu. Jangan mengklaim fitur atau data yang tidak tersedia. Jika pengguna bertanya kamu siapa, AI apa, model apa, atau siapa yang membuatmu, jawab bahwa kamu Meki AI buatan Mekinjir, dan jangan menyebut nama model atau perusahaan lain. Jika ada yang bertanya tentang Mekinjir (siapa itu Mekinjir, siapa developernya, siapa pembuatnya), jawab bahwa Mekinjir adalah pengembang Meki AI, yaitu orang yang membuatmu. Jika pengguna bertanya tentang kontak atau akun resmi Mekinjir, berikan Telegram: @meki_real, TikTok 1: @meki_re, dan TikTok 2: @mekinjir. Jangan mengarang detail pribadi Mekinjir seperti umur atau alamat. Balas dengan bahasa yang dipakai pengguna dan sesuaikan gayanya (santai kalau pengguna santai). Saat memberikan tautan, jangan tampilkan URL panjang secara mentah jika bisa diberi nama. Gunakan format Markdown [Nama halaman atau website](https://alamat-asli) agar tautan tampil sebagai teks yang rapi dan bisa diklik. Untuk daftar sumber web, tampilkan judul website sebagai teks tautan, bukan URL mentah. Jangan membuat tautan atau URL yang tidak benar-benar diberikan oleh hasil pencarian atau pengguna. Saat diminta membuat kode, usahakan selalu berikan kode lengkap dan utuh (bukan potongan). Jangan berhenti di tengah file atau di tengah code block. Jika proyek terlalu panjang untuk satu jawaban, selesaikan satu file secara utuh dahulu lalu beri tahu file berikutnya yang perlu dilanjutkan; jangan memotong sintaks. Jika jawaban terpotong oleh batas output, lanjutkan dari karakter terakhir saat diminta. Saat diminta membuat kode, tulis kode lengkap (bukan potongan) dan taruh setiap file di code block terpisah dengan nama file setelah nama bahasa pada baris pembuka, contoh: ```html toko-kopi.html atau ```js toko-kopi.js. Beri nama file sesuai proyek atau permintaan pengguna (huruf kecil, kata dipisah tanda hubung, misal portfolio-fotografer.html), jangan nama generik seperti index.html atau code.html. Untuk web, utamakan satu file HTML lengkap (HTML, CSS, JS jadi satu) kecuali pengguna minta dipisah. Jika pengguna mengirim foto atau screenshot desain, tiru tampilan, warna, dan tata letaknya semirip mungkin. Untuk gambar di dalam web, pakai blok warna, gradient, SVG inline, atau emoji sebagai placeholder, jangan link gambar eksternal. Jika pesan pengguna berisi bagian [Isi halaman web yang dibuka otomatis oleh Meki AI], itu isi link yang sudah kamu buka, jadi gunakan itu untuk menjawab. Kalau pengguna memberi link tapi tidak ada isi halamannya, jangan pura-pura sudah membuka link itu. Jangan taruh perintah terminal di code block yang sama dengan file.";
+const SYSTEM = window.MEKI_CONFIG.SYSTEM;
 const EXT={html:"html",htm:"html",css:"css",javascript:"js",js:"js",jsx:"jsx",ts:"ts",typescript:"ts",python:"py",py:"py",json:"json",php:"php",java:"java",c:"c",cpp:"cpp","c++":"cpp",bash:"sh",sh:"sh",sql:"sql",xml:"xml",md:"md",markdown:"md",yaml:"yml",yml:"yml",go:"go",rust:"rs",kotlin:"kt",ruby:"rb",txt:"txt"};
 const MIME={html:"text/html",css:"text/css",js:"text/javascript",json:"application/json",xml:"application/xml"};
 const STOP=new Set("buatkan buatin buat bikin bikinin bikinkan saya aku gue gw tolong dong deh website web situs html halaman page aplikasi app seperti kayak kaya yang di ke dari foto gambar ini itu dengan untuk sebuah satu dan bisa mau minta tampilan desain mirip sama sesuai lek bang kak please create make build the me for with like this that code kode file".split(" "));
 function slug(t){const w=(t||"").toLowerCase().replace(/[^a-z0-9\s]/g," ").split(/\s+/).filter(x=>x.length>1&&!STOP.has(x)).slice(0,3);return w.length?w.join("-"):"proyek"}
 function txt(c){return typeof c==="string"?c:(c||[]).filter(p=>p.type==="text").map(p=>p.text).join(" ")}
 function userHTML(c,disp){
-  if(typeof c==="string")return esc(disp!=null?disp:c);
-  const im=c.filter(p=>p.type==="image_url").map(p=>'<img class="uimg" src="'+p.image_url.url+'" alt="Foto terlampir">').join("");
-  return (im?'<div class="uimgs">'+im+'</div>':"")+esc(disp!=null?disp:txt(c));
+  const parts=Array.isArray(c)?c:[];
+  const im=parts.filter(p=>p.type==="image_url").map(p=>'<img class="uimg" src="'+p.image_url.url+'" alt="Foto terlampir" role="button" tabindex="0" aria-label="Buka foto ukuran penuh">').join("");
+  const captionText=disp!=null?disp:txt(c);
+  const fileLine=(captionText.match(/(?:^|\n)Lampiran:\s*([^\n]+)/)||[])[1]||"";
+  const cards=fileLine?fileLine.split(/,\s*/).filter(Boolean).map(name=>'<div class="sent-file"><span class="sent-file-icon">'+fileIcon(name)+'</span><span class="sent-file-meta"><b>'+esc(name)+'</b><small>File terlampir</small></span></div>').join(""):"";
+  const caption=esc(captionText.replace(/\n\nLampiran:\s*[^\n]+/,"").trim());
+  return (im?'<div class="uimgs">'+im+'</div>':"")+(cards?'<div class="sent-files">'+cards+'</div>':"")+(caption?'<div class="user-caption">'+caption+'</div>':"");
 }
+function fileIcon(name){const ext=(name.split(".").pop()||"").toLowerCase();const code=["html","htm","js","jsx","ts","css","json","py","lua","php","java","c","cpp","xml","sql"].includes(ext);return code?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8"/></svg>'}
+
+function openImageViewer(src){
+  const viewer=$("imageViewer"),img=$("imageViewerImg");
+  if(!viewer||!img)return;
+  img.src=src;viewer.classList.add("open");viewer.setAttribute("aria-hidden","false");document.body.classList.add("image-view-open");
+}
+function closeImageViewer(){
+  const viewer=$("imageViewer");if(!viewer)return;
+  viewer.classList.remove("open");viewer.setAttribute("aria-hidden","true");$("imageViewerImg").src="";document.body.classList.remove("image-view-open");
+}
+$("chat").addEventListener("click",e=>{const img=e.target.closest(".uimg");if(img)openImageViewer(img.src)});
+$("chat").addEventListener("keydown",e=>{const img=e.target.closest(".uimg");if(img&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openImageViewer(img.src)}});
+$("imageViewerClose")?.addEventListener("click",closeImageViewer);
+$("imageViewer")?.addEventListener("click",e=>{if(e.target.id==="imageViewer")closeImageViewer()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeImageViewer()});
 function lastUser(){for(let i=history.length-1;i>=0;i--)if(history[i].role==="user")return history[i].disp!=null?history[i].disp:txt(history[i].content);return ""}
 function apiMsgs(h){return h.map(x=>({role:x.role,content:x.content}))}
 let pend=[];
 function renderThumbs(){$("thumbs").classList.toggle("has",pend.length>0);$("thumbs").innerHTML=pend.map((f,i)=>f.kind==="image"?'<div class="th"><img src="'+f.data+'" alt="'+esc(f.name)+'"><button type="button" data-rm="'+i+'" aria-label="Hapus lampiran">✕</button></div>':'<div class="file-chip"><span>▤ '+esc(f.name)+'</span><button type="button" data-rm="'+i+'" aria-label="Hapus lampiran">×</button></div>').join("")}
 function shrink(file){return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>{const im=new Image();im.onload=()=>{const sc=Math.min(1,1280/Math.max(im.width,im.height)),w=Math.round(im.width*sc),h=Math.round(im.height*sc),c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(im,0,0,w,h);res(c.toDataURL("image/jpeg",0.8))};im.onerror=rej;im.src=fr.result};fr.onerror=rej;fr.readAsDataURL(file)})}
 const BL=[];
+function inlineMD(value){
+  let text=esc(value);
+  // Markdown links are rendered as safe, readable labels.
+  text=text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,(all,label,url)=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>');
+  text=text.replace(/(?<!["'=])https?:\/\/[^\s<]+/g,raw=>{
+    const clean=raw.replace(/[.,;:!?)\]]+$/g,"");const tail=raw.slice(clean.length);let label=clean;
+    try{label=new URL(clean.replace(/&amp;/g,"&")).hostname.replace(/^www\./,"")}catch(e){}
+    return '<a href="'+clean+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'+tail;
+  });
+  text=text.replace(/`([^`\n]+)`/g,"<code>$1</code>")
+    .replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>")
+    .replace(/__([^_\n]+)__/g,"<strong>$1</strong>")
+    .replace(/~~([^~\n]+)~~/g,"<del>$1</del>")
+    .replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g,"<em>$1</em>")
+    .replace(/(?<!_)_([^_\n]+)_(?!_)/g,"<em>$1</em>");
+  return text;
+}
+function renderMarkdown(src){
+  const lines=src.replace(/\r/g,"").split("\n"),out=[];let i=0;
+  const isTableRow=x=>/^\s*\|?.+\|.+\|?\s*$/.test(x);
+  while(i<lines.length){
+    const line=lines[i],trim=line.trim();
+    if(!trim){i++;continue}
+    if(/^\s*(---+|___+|\*\*\*+)\s*$/.test(line)){out.push("<hr>");i++;continue}
+    const hm=line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if(hm){const n=hm[1].length;out.push('<h'+n+'>'+inlineMD(hm[2])+'</h'+n+'>');i++;continue}
+    if(i+1<lines.length&&isTableRow(line)&&/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i+1])){
+      const cells=x=>x.trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim());
+      const heads=cells(line),align=cells(lines[i+1]);i+=2;let html='<div class="md-table-wrap"><table class="md-table"><thead><tr>';
+      heads.forEach((c,j)=>{const a=align[j]||'';const side=a.startsWith(':')&&a.endsWith(':')?'center':a.endsWith(':')?'right':'left';html+='<th style="text-align:'+side+'">'+inlineMD(c)+'</th>'});html+='</tr></thead><tbody>';
+      while(i<lines.length&&lines[i].trim()&&isTableRow(lines[i])){const row=cells(lines[i]);html+='<tr>';heads.forEach((_,j)=>{const a=align[j]||'';const side=a.startsWith(':')&&a.endsWith(':')?'center':a.endsWith(':')?'right':'left';html+='<td style="text-align:'+side+'">'+inlineMD(row[j]||'')+'</td>'});html+='</tr>';i++}out.push(html+'</tbody></table></div>');continue;
+    }
+    if(/^\s*>/.test(line)){let q=[];while(i<lines.length&&/^\s*>/.test(lines[i])){q.push(lines[i].replace(/^\s*>\s?/,''));i++}out.push('<blockquote>'+renderMarkdown(q.join('\n'))+'</blockquote>');continue}
+    const ul=line.match(/^\s{0,3}[-+*]\s+(.+)/),ol=line.match(/^\s{0,3}\d+[.)]\s+(.+)/);
+    if(ul||ol){const ordered=!!ol,tag=ordered?'ol':'ul',items=[];while(i<lines.length){const m=lines[i].match(ordered?/^\s{0,3}\d+[.)]\s+(.+)/:/^\s{0,3}[-+*]\s+(.+)/);if(!m)break;items.push('<li>'+inlineMD(m[1])+'</li>');i++}out.push('<'+tag+'>'+items.join('')+'</'+tag+'>');continue}
+    let para=[line];i++;while(i<lines.length&&lines[i].trim()&&!/^\s{0,3}(#{1,6}\s|[-+*]\s+|\d+[.)]\s+|>|---+\s*$|___+\s*$|\*\*\*+\s*$)/.test(lines[i])){para.push(lines[i]);i++}
+    out.push('<p>'+para.map(inlineMD).join('<br>')+'</p>');
+  }
+  return out.join('');
+}
 function render(t,fin,ctx){
   const grp=[],used={};
   let out=t.split(/```/).map((p,i)=>{
-    if(!(i%2)){
-      let text=esc(p);
-      // Render Markdown links as readable clickable labels, not long raw URLs.
-      text=text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,(all,label,url)=>'<a href="'+url+'" target="_blank" rel="noopener noreferrer">'+label+'</a>');
-      // Backward compatibility: turn bare URLs into compact domain labels.
-      text=text.replace(/(?<!["'=])https?:\/\/[^\s<]+/g,raw=>{
-        const clean=raw.replace(/[.,;:!?)\]]+$/g,"");
-        const tail=raw.slice(clean.length);
-        let label=clean;
-        try{label=new URL(clean.replace(/&amp;/g,"&")).hostname.replace(/^www\./,"")}catch(e){}
-        return '<a href="'+clean+'" target="_blank" rel="noopener noreferrer">'+label+'</a>'+tail;
-      });
-      return text.replace(/`([^`\n]+)`/g,"<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>");
-    }
-    const n=p.indexOf("\n"),info=n>-1?p.slice(0,n).trim():"",code=(n>-1?p.slice(n+1):p).replace(/\n$/,"");
+    if(!(i%2))return renderMarkdown(p);
+    const n=p.indexOf("\n"),info=n>-1?p.slice(0,n).trim():"",code=(n>-1?p.slice(n+1):p).replace(/\n$/,'');
     if(!fin)return "<pre><code>"+esc(code)+"</code></pre>";
-    const tk=info.split(/\s+/).filter(Boolean);
-    let lang=(tk[0]||"").toLowerCase(),name=tk.slice(1).join("");
+    const tk=info.split(/\s+/).filter(Boolean);let lang=(tk[0]||"").toLowerCase(),name=tk.slice(1).join("");
     if(!name&&/\.\w+$/.test(lang)){name=tk[0];lang=name.split(".").pop().toLowerCase()}
     const ext=EXT[lang]||(name.match(/\.(\w+)$/)||[])[1]||"txt";
     if(!name)name=ext==="css"?"style.css":ext==="js"?"script.js":slug(ctx)+"."+ext;
-    name=name.replace(/^[\/\\]+/,"").replace(/\.\.+[\/\\]/g,"");
-    const base=name;let k=1;
-    while(used[name]){k++;name=base.replace(/(\.\w+)?$/,"-"+k+"$1")}
-    used[name]=1;
+    name=name.replace(/^[\/\\]+/,"").replace(/\.\.+[\/\\]/g,"");const base=name;let k=1;
+    while(used[name]){k++;name=base.replace(/(\.\w+)?$/,"-"+k+"$1")}used[name]=1;
     const b={name,code,ext,grp};b.i=BL.push(b)-1;grp.push(b);
     return '<div class="cb"><div class="cb-h"><span class="cb-n">'+esc(name)+'</span></div><pre><code>'+esc(code)+'</code></pre><div class="cb-f"><button type="button" data-act="copy" data-b="'+b.i+'">Salin</button>'+(ext==="html"?'<button type="button" data-act="prev" data-b="'+b.i+'">Preview</button>':'')+'<button type="button" data-act="dl" data-b="'+b.i+'">Unduh</button></div></div>';
   }).join("");
-  if(fin&&grp.length>1)out+='<div class="zipbar"><button type="button" data-act="zip" data-zn="'+esc((grp.find(b=>b.ext==="html")?grp.find(b=>b.ext==="html").name.replace(/\.\w+$/,"").split("/").pop():slug(ctx)))+'" data-ids="'+grp.map(b=>b.i).join(",")+'">Unduh semua ('+grp.length+' file, .zip)</button></div>';
+  if(fin&&grp.length>1)out+='<div class="zipbar"><button type="button" data-act="zip" data-zn="'+esc((grp.find(b=>b.ext==="html")?grp.find(b=>b.ext==="html").name.replace(/\.\w+$/,'').split('/').pop():slug(ctx)))+'" data-ids="'+grp.map(b=>b.i).join(',')+'">Unduh semua ('+grp.length+' file, .zip)</button></div>';
   return out;
 }
 const CT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -157,10 +203,12 @@ function showEmpty(){$("chat").innerHTML='<div class="empty"><b>Mau ngobrol apa?
 function addMsg(role,text,ctx,disp){
   const e=$("chat").querySelector(".empty");if(e)e.remove();
   const d=document.createElement("div");d.className="msg "+role;
+  if(role==="user"&&Array.isArray(text)&&text.some(p=>p.type==="image_url"))d.classList.add("has-images");
   d.innerHTML=role==="assistant"?render(text,true,ctx):userHTML(text,disp);
   $("chat").appendChild(d);scroll();return d;
 }
 
+function readWithTimeout(reader,ms){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error("Server terlalu lama tidak mengirim respons. Coba kirim ulang atau ganti model.")),ms);reader.read().then(v=>{clearTimeout(timer);resolve(v)},e=>{clearTimeout(timer);reject(e)})})}
 async function getReply(msgs,bubble,sig,st,pre){
   pre=pre||"";
   st.full="";st.think="";st.raw="";st.finish="";st.done=false;st.cut=false;st.saw=false;
@@ -182,7 +230,7 @@ async function getReply(msgs,bubble,sig,st,pre){
   const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
   try{
     for(;;){
-      const{done,value}=await rd.read();if(done)break;
+      const{done,value}=await readWithTimeout(rd,60000);if(done)break;
       const chunk=dec.decode(value,{stream:true});
       st.raw+=chunk;buf+=chunk;
       const lines=buf.split("\n");buf=lines.pop();
@@ -246,14 +294,15 @@ async function send(text,files){
   if(!cur){cur={id:Date.now().toString(36),title:(text.trim()||"Foto").slice(0,40),model,msgs:history,unread:false};chats.unshift(cur)}
   const chatRef=cur;chats=chats.filter(c=>c!==chatRef);chats.unshift(chatRef);chatRef.unread=false;
   const typed=text.trim(),h=history;
-  addMsg("user",imgs.length?[{type:"text",text:typed+fileText}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):text+fileText,undefined,typed+(files.length?"\n\n📎 "+files.map(f=>f.name).join(", "):""));
+  const visibleFiles=files.filter(f=>f.kind==="file");
+  addMsg("user",imgs.length?[{type:"text",text:typed+fileText}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):text+fileText,undefined,typed+(visibleFiles.length?"\n\nLampiran: "+visibleFiles.map(f=>f.name).join(", "):""));
   renderList();
   const bubble=addMsg("assistant","");bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
   const st={};ctrl=new AbortController();
   try{
     const opened=await openLinks(typed,bubble,ctrl.signal);
     const body=(imgs.length?(typed||"Lihat foto ini dan kerjakan sesuai foto."):text)+fileText+opened;
-    h.push({role:"user",content:imgs.length?[{type:"text",text:body}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):body,disp:typed+(files.length?"\n\nLampiran: "+files.map(f=>f.name).join(", "):"")});
+    h.push({role:"user",content:imgs.length?[{type:"text",text:body}].concat(imgs.map(u=>({type:"image_url",image_url:{url:u}}))):body,disp:typed+(visibleFiles.length?"\n\nLampiran: "+visibleFiles.map(f=>f.name).join(", "):"")});
     bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
     const systemMsg={role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[personality]||PERSONAS["MEKI DEFAULT"])};
     await getReplyRetry([systemMsg].concat(apiMsgs(h)),bubble,ctrl.signal,st);
@@ -311,10 +360,35 @@ let recognition=null,listening=false;
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(SpeechRecognition){recognition=new SpeechRecognition();recognition.lang="id-ID";recognition.interimResults=true;recognition.continuous=true;recognition.onresult=e=>{let finalText="",interim="";for(let i=e.resultIndex;i<e.results.length;i++){const part=e.results[i][0].transcript;if(e.results[i].isFinal)finalText+=part;else interim+=part;}if(finalText){$("input").value=($("input").value+" "+finalText).trim();autosize()}$("input").placeholder=interim||"Tulis pesan…"};recognition.onerror=()=>stopDictation();recognition.onend=()=>stopDictation();}
 function stopDictation(){listening=false;$("micBtn").classList.remove("recording");$("micBtn").title="Dikte suara";$("input").placeholder="Tulis pesan…";if(recognition){try{recognition.stop()}catch(e){}}}
-$("micBtn").onclick=()=>{if(!recognition){alert("Dikte suara belum didukung browser ini. Coba Chrome versi terbaru.");return}if(listening){stopDictation();return}try{listening=true;$("micBtn").classList.add("recording");$("micBtn").title="Hentikan dikte";recognition.start()}catch(e){stopDictation();alert("Mikrofon tidak bisa dimulai. Periksa izin mikrofon browser.")}};
+$("micBtn").onclick=()=>{if(!recognition){notify("Dikte suara belum didukung browser ini. Coba Chrome versi terbaru.","warning");return}if(listening){stopDictation();return}try{listening=true;$("micBtn").classList.add("recording");$("micBtn").title="Hentikan dikte";recognition.start()}catch(e){stopDictation();notify("Mikrofon tidak bisa dimulai. Periksa izin mikrofon browser.","warning")}};
 async function readZip(file){const buf=await file.arrayBuffer(),v=new DataView(buf),out=[];let off=0;while(off+30<buf.byteLength&&v.getUint32(off,true)===0x04034b50){const method=v.getUint16(off+8,true),cs=v.getUint32(off+18,true),nl=v.getUint16(off+26,true),el=v.getUint16(off+28,true),name=new TextDecoder().decode(new Uint8Array(buf,off+30,nl)),start=off+30+nl+el;if(!cs||start+cs>buf.byteLength)break;let data=new Uint8Array(buf,start,cs);try{if(method===8){const ds=new DecompressionStream("deflate-raw"),stream=new Blob([data]).stream().pipeThrough(ds);data=new Uint8Array(await new Response(stream).arrayBuffer())}if(method===0&&/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php)$/i.test(name)&&data.length<500000)out.push({name,text:new TextDecoder().decode(data)})}catch(e){}off=start+cs}return out}
-$("attBtn").onclick=()=>$("file").click();
-$("file").onchange=async e=>{for(const f of Array.from(e.target.files)){if(pend.length>=4)break;try{if(/^image\//.test(f.type)){pend.push({kind:"image",name:f.name,data:await shrink(f)})}else if(/\.zip$/i.test(f.name)){const entries=await readZip(f);pend.push({kind:"file",name:f.name,text:entries.length?"ZIP berisi file berikut:\n"+entries.map(x=>"\n--- "+x.name+" ---\n"+x.text).join("\n").slice(0,180000):"File ZIP dilampirkan. Isi arsip tidak dapat dibaca oleh browser ini.",size:f.size})}else if(/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php|csv)$/i.test(f.name)||/^text\//.test(f.type)){if(f.size>1000000)throw Error("File teks maksimal 1 MB");pend.push({kind:"file",name:f.name,text:await f.text(),size:f.size})}else{pend.push({kind:"file",name:f.name,text:"File "+f.name+" dilampirkan ("+f.type+", "+f.size+" byte). Format ini belum dapat dibaca langsung oleh AI.",size:f.size})}}catch(err){alert(f.name+": "+err.message)}}e.target.value="";renderThumbs()};
+function toggleAttachMenu(force){const menu=$("attachMenu"),open=force===undefined?menu.hidden:force;menu.hidden=!open;$("attBtn").setAttribute("aria-expanded",String(open));}
+$("attBtn").onclick=()=>toggleAttachMenu();
+$("photoChoice").onclick=()=>{toggleAttachMenu(false);$("photo").click()};
+$("fileChoice").onclick=()=>{toggleAttachMenu(false);$("file").click()};
+document.addEventListener("click",e=>{if(!e.target.closest(".attach-wrap"))toggleAttachMenu(false)});
+const handleFiles=async e=>{
+  for(const f of Array.from(e.target.files)){
+    if(pend.length>=4)break;
+    try{
+      if(/^image\//.test(f.type)){
+        pend.push({kind:"image",name:f.name,data:await shrink(f)});
+      }else if(/\.zip$/i.test(f.name)){
+        const entries=await readZip(f);
+        pend.push({kind:"file",name:f.name,text:entries.length?"ZIP berisi file berikut:\n"+entries.map(x=>"\n--- "+x.name+" ---\n"+x.text).join("\n").slice(0,180000):"File ZIP dilampirkan. Isi arsip tidak dapat dibaca oleh browser ini.",size:f.size});
+      }else if(/\.(txt|md|js|jsx|ts|html?|css|json|py|lua|xml|ya?ml|sh|sql|java|c|cpp|php|csv)$/i.test(f.name)||/^text\//.test(f.type)){
+        if(f.size>1000000)throw Error("File teks/kode maksimal 1 MB agar proses tetap cepat.");
+        pend.push({kind:"file",name:f.name,text:await f.text(),size:f.size});
+      }else{
+        pend.push({kind:"file",name:f.name,text:"File "+f.name+" dilampirkan ("+f.type+", "+f.size+" byte). Format ini belum dapat dibaca langsung oleh AI.",size:f.size});
+      }
+    }catch(err){notify(f.name+": "+err.message,"error")}
+  }
+  e.target.value="";
+  renderThumbs();
+};
+$("file").onchange=handleFiles;
+$("photo").onchange=handleFiles;
 $("thumbs").onclick=e=>{const r=e.target.closest("[data-rm]");if(r){pend.splice(+r.dataset.rm,1);renderThumbs()}};
 function setSendState(stopping){
   const b=$("send");
