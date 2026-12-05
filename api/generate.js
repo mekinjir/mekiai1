@@ -3,7 +3,7 @@ const { waitUntil } = require('@vercel/functions');
 const privateConfig = require('./config').redis;
 const HOST = 'ai.saria.my.id';
 const PATH = '/v1/chat/completions';
-const API_KEY = process.env.API_KEY || '';
+const API_KEY = require('./config').ai.apiKey;
 const TTL = 2592000;
 const safeId = id => String(id || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100);
 function storageFrom() {
