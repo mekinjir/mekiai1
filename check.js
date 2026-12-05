@@ -216,41 +216,69 @@ function addMsg(role,text,ctx,disp){
 }
 
 function readWithTimeout(reader,ms){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error("Server terlalu lama tidak mengirim respons. Coba kirim ulang atau ganti model.")),ms);reader.read().then(v=>{clearTimeout(timer);resolve(v)},e=>{clearTimeout(timer);reject(e)})})}
-async function ensureStorageConfig(){
-  const response=await fetch('/api/redis',{cache:'no-store'});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok||!data.ok)throw new Error(data.error||'Koneksi Upstash belum siap.');
-  return {};
-}
-function storageHeaders(){return {};}
 async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
   pre=pre||"";
   st.full="";st.think="";st.raw="";st.finish="";st.done=false;st.cut=false;st.saw=false;
-  const id=st.jobId||("job_"+crypto.randomUUID().replace(/-/g,""));
-  st.jobId=id;
-  await ensureStorageConfig();
-  const headers={"Content-Type":"application/json"};
-  const stopServerJob=()=>{fetch("/api/generate?id="+encodeURIComponent(id),{method:"DELETE",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({id}),keepalive:true}).catch(()=>{});};
-  sig.addEventListener("abort",stopServerJob,{once:true});
-  if(!st.resume){
-    const started=await fetch("/api/generate",{method:"POST",headers,body:JSON.stringify({id,model:selectedModel||model,messages:msgs,max_tokens:tokenCap||8192})});
-    const startData=await started.json().catch(()=>({}));
-    if(!started.ok)throw new Error(startData.error||("Gagal memulai generation (HTTP "+started.status+")"));
+  const response=await fetch("/api/chat",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Accept":"text/event-stream, application/json"},
+    body:JSON.stringify({model:selectedModel||model,messages:msgs,max_tokens:tokenCap||8192,stream:true}),
+    signal:sig
+  });
+  if(!response.ok){
+    const raw=await response.text().catch(()=>"");
+    let message=raw;try{const j=JSON.parse(raw);message=j.error?.message||j.error||j.message||raw}catch(e){}
+    throw new Error(message||("Permintaan AI gagal (HTTP "+response.status+")"));
   }
-  let previous="",lastUpdate=0;
-  for(;;){
-    if(sig.aborted)throw new DOMException("Aborted","AbortError");
-    const r=await fetch("/api/generate?id="+encodeURIComponent(id),{cache:"no-store",signal:sig,headers:storageHeaders()});
-    const data=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(data.error||("Gagal mengambil status generation (HTTP "+r.status+")"));
-    st.full=String(data.content||"");st.finish=data.finish||"";st.saw=!!st.full;
-    if(st.full!==previous){previous=st.full;bubble.innerHTML=render(pre+st.full);if(onDelta)onDelta(pre+st.full);if(bubble.isConnected)scroll();if(Date.now()-lastUpdate>700){lastUpdate=Date.now();save()}}
-    if(data.status==="completed"){st.done=true;break}
-    if(data.status==="failed")throw new Error(data.error||"Generation gagal");
-    if(data.status==="cancelled"){st.cut=!!st.full;break}
-    await new Promise((resolve,reject)=>{const t=setTimeout(resolve,1000);sig.addEventListener("abort",()=>{clearTimeout(t);reject(new DOMException("Aborted","AbortError"))},{once:true})});
-  }
-  if(!st.full.trim())throw new Error("Model tidak mengirim teks jawaban. Coba pilih model lain atau kirim ulang.");
+  if(!response.body)throw new Error("Browser tidak mendukung streaming respons AI.");
+  const reader=response.body.getReader(),decoder=new TextDecoder();
+  let buffer="",lastUpdate=0;
+  const consume=(payload)=>{
+    if(!payload||payload==="[DONE]")return payload==="[DONE]";
+    let data;try{data=JSON.parse(payload)}catch(e){st.raw=(st.raw+payload).slice(0,1000);return false}
+    if(data.error)throw new Error(data.error.message||data.error);
+    const choice=data.choices&&data.choices[0];
+    if(!choice)return false;
+    const delta=choice.delta||choice.message||{};
+    let piece=delta.content;
+    if(Array.isArray(piece))piece=piece.map(x=>typeof x==="string"?x:(x.text||x.content||"")).join("");
+    if(typeof piece==="string"&&piece){st.full+=piece;st.saw=true;bubble.innerHTML=render(pre+st.full);if(onDelta)onDelta(pre+st.full);if(bubble.isConnected)scroll();if(Date.now()-lastUpdate>500){lastUpdate=Date.now();save()}}
+    if(choice.finish_reason)st.finish=choice.finish_reason;
+    return false;
+  };
+  const processLines=(final)=>{
+    const lines=buffer.split(/\r?\n/);buffer=final?"":lines.pop();
+    for(const line of lines){
+      if(!line.startsWith("data:"))continue;
+      if(consume(line.slice(5).trim()))return true;
+    }
+    return false;
+  };
+  try{
+    const contentType=(response.headers.get("content-type")||"").toLowerCase();
+    if(contentType.includes("application/json")){
+      // Some compatible providers ignore stream=true and return one JSON object.
+      const j=await response.json().catch(()=>({}));
+      if(j.error)throw new Error(j.error.message||j.error);
+      const choice=j.choices&&j.choices[0],message=choice&&(choice.message||choice);
+      let value=message&&message.content;
+      if(Array.isArray(value))value=value.map(x=>typeof x==="string"?x:(x.text||x.content||"")).join("");
+      if(typeof value==="string")st.full=value;
+      st.finish=choice&&choice.finish_reason||"stop";st.saw=!!st.full;
+      if(st.full){bubble.innerHTML=render(pre+st.full);if(onDelta)onDelta(pre+st.full)}
+    }else{
+      let ended=false;
+      while(!ended){
+        if(sig.aborted)throw new DOMException("Aborted","AbortError");
+        const item=await readWithTimeout(reader,55000);
+        if(item.done){buffer+=decoder.decode();processLines(true);break}
+        buffer+=decoder.decode(item.value,{stream:true});
+        ended=processLines(false);
+      }
+    }
+  }finally{try{reader.releaseLock()}catch(e){}}
+  st.done=true;
+  if(!st.full.trim())throw new Error("Model tidak mengirim teks jawaban. Coba pilih model lain atau kirim ulang."+(st.raw?" Respons: "+st.raw.slice(0,200):""));
 }
 
 function finishBubble(bubble,text,st){
@@ -334,13 +362,12 @@ async function send(text,files){
     const update=content=>{assistantMsg.content=content;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==bubble)current.innerHTML=render(content);if(current)scroll()} };
     bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
     const systemMsg={role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[chatPersonality]||PERSONAS["MEKI DEFAULT"])};
-    chatRef.generationJobId="job_"+crypto.randomUUID().replace(/-/g,"");chatRef.generationPrefix="";st.jobId=chatRef.generationJobId;save();
     await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1))),bubble,task.controller.signal,st,undefined,chatModel,update);
     let out=st.full;
     if(out&&shouldSearchWeb(typed,out)){
       const searched=await searchWeb(typed,task.controller.signal);
       if(searched){
-        const firstAnswer=out,webSt={};chatRef.generationJobId="job_"+crypto.randomUUID().replace(/-/g,"");chatRef.generationPrefix="";webSt.jobId=chatRef.generationJobId;save();bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
+        const firstAnswer=out,webSt={};bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
         try{
           await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1)),[{role:"user",content:"Berikut hasil pencarian web untuk pertanyaan saya. Periksa relevansinya, lalu berikan jawaban final yang akurat berdasarkan sumber. Jika sumber tidak cukup, katakan terus terang. Jangan menyebut limit, API, atau proses pencarian.\n"+searched}]),bubble,task.controller.signal,webSt,undefined,chatModel,update);
           if(webSt.full){st.full=webSt.full;st.think=webSt.think;st.finish=webSt.finish;st.cut=webSt.cut;st.saw=webSt.saw;st.done=webSt.done;out=webSt.full}else{out=firstAnswer;st.full=firstAnswer}
@@ -354,7 +381,7 @@ async function send(text,files){
     else if(st.full){const last=h[h.length-1];if(last&&last.role==="assistant")last.content=st.full;finishBubble(bubble,st.full,{cut:true})}
     else{bubble.innerHTML='<span style="color:var(--mute)">Generasi dihentikan sebelum ada teks yang diterima.</span>';if(h[h.length-1]?.role==="assistant")h.pop()}
   }finally{
-    delete chatRef.generationJobId;delete chatRef.generationPrefix;activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!bubble.isConnected)openChat(chatRef.id);refreshGenerationUI();if(cur===chatRef)$ ("input").focus();
+    activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!bubble.isConnected)openChat(chatRef.id);refreshGenerationUI();if(cur===chatRef)$ ("input").focus();
   }
 }
 async function cont(el){
@@ -365,7 +392,6 @@ async function cont(el){
   // Lanjutkan dengan konteks ringkas: jangan kirim seluruh riwayat/ZIP lagi.
   // Cukup ekor jawaban yang terpotong + instruksi; ini mengurangi latensi dan payload.
   const tail=base.length>14000?base.slice(-14000):base;
-  chatRef.generationJobId="job_"+crypto.randomUUID().replace(/-/g,"");chatRef.generationPrefix=base;st.jobId=chatRef.generationJobId;save();
   // Sertakan pertanyaan asli tepat sebelum jawaban yang terpotong.
   // Tanpa pesan user tersebut, model hanya melihat jawaban assistant lalu
   // diminta melanjutkan, sehingga beberapa provider membalas kosong/diam.
@@ -380,7 +406,7 @@ async function cont(el){
   const merge=()=>{let c=st.full||"";if((base.match(/```/g)||[]).length%2&&/^\s*```/.test(c))c=c.replace(/^\s*```[^\n]*\n/,"");return base+c};
   try{await getReplyRetry(msgs,el,task.controller.signal,st,base,chatModel,partial=>{last.content=partial;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==el)current.innerHTML=render(partial)}},8192);last.content=merge();finishBubble(el,last.content,st)}
   catch(err){if(err.name==="AbortError"){last.content=merge();finishBubble(el,last.content,{cut:true})}else{finishBubble(el,base,{cut:true});if(cur===chatRef)addMsg("error","Gagal melanjutkan: "+err.message)}}
-  finally{delete chatRef.generationJobId;delete chatRef.generationPrefix;activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!el.isConnected)openChat(chatRef.id);refreshGenerationUI()}
+  finally{activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!el.isConnected)openChat(chatRef.id);refreshGenerationUI()}
 }
 function autosize(){const t=$("input");t.style.height="auto";t.style.height=Math.min(t.scrollHeight,140)+"px"}
 const chatPane=$("chat"),scrollBtn=$("scrollBottom");
@@ -466,23 +492,10 @@ $("input").addEventListener("input",autosize);
 $("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();$("form").requestSubmit()}});
 try{chats=JSON.parse(localStorage.getItem("meki_chats")||"[]")}catch(e){chats=[]}
 chatsLoaded=true;
-function save(){chats=chats.filter(c=>c.msgs.length);if(chats.length>50)chats.length=50;try{localStorage.setItem("meki_chats",JSON.stringify(chats.map(c=>({id:c.id,title:c.title,model:c.model,pinned:!!c.pinned,generationJobId:c.generationJobId||null,generationPrefix:c.generationPrefix||"",msgs:c.msgs.map(m=>typeof m.content==="string"?m:{role:m.role,content:txt(m.content)+"\n[foto tidak tersimpan]",disp:m.disp})}))))}catch(e){}renderList()}
+function save(){chats=chats.filter(c=>c.msgs.length);if(chats.length>50)chats.length=50;try{localStorage.setItem("meki_chats",JSON.stringify(chats.map(c=>({id:c.id,title:c.title,model:c.model,pinned:!!c.pinned,msgs:c.msgs.map(m=>typeof m.content==="string"?m:{role:m.role,content:txt(m.content)+"\n[foto tidak tersimpan]",disp:m.disp})}))))}catch(e){}renderList()}
 function openDrawer(o){$("drawer").classList.toggle("open",o);$("scrim").classList.toggle("open",o)}
 function newChat(){history=[];cur=null;showEmpty();openDrawer(false);setModel(model);refreshGenerationUI()}
-function openChat(id){const c=chats.find(x=>x.id===id);if(!c)return;cur=c;c.unread=false;history=c.msgs;setModel(c.model||model);$("chat").innerHTML="";let lu="";c.msgs.forEach(m=>{if(m.role==="user")lu=m.disp!=null?m.disp:txt(m.content);const node=addMsg(m.role,m.content,lu,m.disp);if(m.role==="assistant"&&!m.content&&activeTasks.has(c.id))node.innerHTML="<span class=\"dots\"><i></i><i></i><i></i></span>"});openDrawer(false);refreshGenerationUI();scroll();if(c.generationJobId)resumeChatJob(c)}
-function resumeChatJob(chat){
-  if(!chat||!chat.generationJobId||activeTasks.has(chat.id))return;
-  const last=chat.msgs[chat.msgs.length-1];if(!last||last.role!=="assistant")return;
-  const task={controller:new AbortController(),chat,bubble:document.createElement("div")};
-  activeTasks.set(chat.id,task);refreshGenerationUI();
-  const prefix=chat.generationPrefix||"",st={jobId:chat.generationJobId,resume:true};
-  const update=content=>{last.content=content;if(cur===chat){const node=$("chat").querySelector(".msg.assistant:last-of-type");if(node)node.innerHTML=render(content);scroll()}save()};
-  getReply([],task.bubble,task.controller.signal,st,prefix,chat.model,update).then(()=>{
-    last.content=prefix+st.full;if(cur===chat){const node=$("chat").querySelector(".msg.assistant:last-of-type");if(node)finishBubble(node,last.content,st)}
-  }).catch(err=>{if(err.name!=="AbortError"&&cur===chat)addMsg("error","Generation tidak bisa dilanjutkan: "+err.message)}).finally(()=>{
-    delete chat.generationJobId;delete chat.generationPrefix;activeTasks.delete(chat.id);chat.unread=cur!==chat;save();refreshGenerationUI();
-  });
-}
+function openChat(id){const c=chats.find(x=>x.id===id);if(!c)return;cur=c;c.unread=false;history=c.msgs;setModel(c.model||model);$("chat").innerHTML="";let lu="";c.msgs.forEach(m=>{if(m.role==="user")lu=m.disp!=null?m.disp:txt(m.content);const node=addMsg(m.role,m.content,lu,m.disp);if(m.role==="assistant"&&!m.content&&activeTasks.has(c.id))node.innerHTML="<span class=\"dots\"><i></i><i></i><i></i></span>"});openDrawer(false);refreshGenerationUI();scroll()}
 function delChat(id){const task=activeTasks.get(id);if(task)task.controller.abort();activeTasks.delete(id);chats=chats.filter(c=>c.id!==id);if(cur&&cur.id===id){history=[];cur=null;showEmpty();refreshGenerationUI()}save()}
 function renderList(){
   const items=chats.filter(c=>c.msgs.length).sort((a,b)=>(Number(!!b.pinned)-Number(!!a.pinned)));
@@ -494,4 +507,4 @@ $("scrim").onclick=()=>openDrawer(false);
 $("closeDr").onclick=()=>openDrawer(false);
 $("newBtn").onclick=newChat;
 document.addEventListener("keydown",e=>{if(e.key==="Escape")openDrawer(false)});
-showEmpty();renderList();chats.forEach(c=>{if(c.generationJobId)resumeChatJob(c)});
+showEmpty();renderList();
