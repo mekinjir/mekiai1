@@ -2,7 +2,7 @@ const https = require('https');
 
 const HOST = 'ai.saria.my.id';
 const PATH = '/v1/chat/completions';
-const API_KEY = process.env.API_KEY || 'sk-local-e0e6128ceb57c153bb14daefbf513400852f75204d681522'; // atau isi langsung: 'sk-xxxx'
+const API_KEY = 'sk-local-e0e6128ceb57c153bb14daefbf513400852f75204d681522'; // contoh: 'sk-xxxx' (gunakan key provider yang valid)
 
 function readBody(req) {
   if (req.body !== undefined && req.body !== null) {
@@ -44,3 +44,6 @@ module.exports = async (req, res) => {
   res.on('close', () => up.destroy());
   up.end(body);
 };
+
+// Dipakai juga oleh endpoint generation agar kedua jalur memakai API key yang sama.
+module.exports.apiKey = API_KEY;
