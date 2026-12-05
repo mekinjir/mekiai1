@@ -11,7 +11,29 @@
   <main id="app"></main>
   <script src="/meki1.js?v=20261205-layout2"></script>
   <script src="/meki2.js?v=20261205-layout2"></script>
-  <script src="/meki.js?v=20261205-layout2"></script>
-  <script src="/check.js?v=20261205-layout2"></script>
+  <script src="/meki.js?v=20261205-id-no-reasoning-fix1"></script>
+  <script src="/check.js?v=20261205-id-no-reasoning-fix1"></script>
+  <script>
+  
+    (function () {
+      const bad = /^(?:<)?!doctype\s+html\s*>?$/i;
+      function clean(root) {
+        if (!root) return;
+        for (const node of Array.from(root.childNodes || [])) {
+          if (node.nodeType === Node.TEXT_NODE && bad.test((node.nodeValue || '').trim())) node.remove();
+          else if (node.nodeType === Node.ELEMENT_NODE && node.id !== 'chat') clean(node);
+        }
+      }
+      clean(document.body);
+      new MutationObserver(records => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType === Node.TEXT_NODE && bad.test((node.nodeValue || '').trim())) node.remove();
+            else if (node.nodeType === Node.ELEMENT_NODE && node.id !== 'chat') clean(node);
+          }
+        }
+      }).observe(document.body, { childList: true, subtree: true });
+    })();
+  </script>
 </body>
 </html>
