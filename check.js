@@ -233,7 +233,7 @@ async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
   const stopServerJob=()=>{fetch("/api/generate?id="+encodeURIComponent(id),{method:"DELETE",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({id}),keepalive:true}).catch(()=>{});};
   sig.addEventListener("abort",stopServerJob,{once:true});
   if(!st.resume){
-    const started=await fetch("/api/generate",{method:"POST",headers,body:JSON.stringify({id,model:selectedModel||model,messages,max_tokens:tokenCap||8192})});
+    const started=await fetch("/api/generate",{method:"POST",headers,body:JSON.stringify({id,model:selectedModel||model,messages:msgs,max_tokens:tokenCap||8192})});
     const startData=await started.json().catch(()=>({}));
     if(!started.ok)throw new Error(startData.error||("Gagal memulai generation (HTTP "+started.status+")"));
   }
