@@ -232,7 +232,7 @@ async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
     const t=(c.delta&&(c.delta.reasoning_content||c.delta.reasoning))||(c.message&&(c.message.reasoning_content||c.message.reasoning))||"";
     if(t)st.think+=t;
     if(d&&typeof d==="string"){st.full+=d;bubble.innerHTML=render(pre+st.full);if(onDelta)onDelta(pre+st.full);if(bubble.isConnected)scroll()}
-    else if(t&&!st.full&&!pre){bubble.innerHTML='<span style="color:var(--mute)">Berpikir…</span>'}
+    else if(t&&!st.full&&!pre){bubble.innerHTML='<span style="color:var(--mute)">Sedang menyiapkan jawaban…</span>'}
   };
   const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
   try{
@@ -338,19 +338,19 @@ async function send(text,files){
     bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
     const systemMsg={role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[chatPersonality]||PERSONAS["MEKI DEFAULT"])};
     await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1))),bubble,task.controller.signal,st,undefined,chatModel,update);
-    let out=st.full||st.think;
+    let out=st.full;
     if(out&&shouldSearchWeb(typed,out)){
       const searched=await searchWeb(typed,task.controller.signal);
       if(searched){
         const firstAnswer=out,webSt={};bubble.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';
         try{
           await getReplyRetry([systemMsg].concat(apiMsgs(h.slice(0,-1)),[{role:"user",content:"Berikut hasil pencarian web untuk pertanyaan saya. Periksa relevansinya, lalu berikan jawaban final yang akurat berdasarkan sumber. Jika sumber tidak cukup, katakan terus terang. Jangan menyebut limit, API, atau proses pencarian.\n"+searched}]),bubble,task.controller.signal,webSt,undefined,chatModel,update);
-          if(webSt.full||webSt.think){st.full=webSt.full;st.think=webSt.think;st.finish=webSt.finish;st.cut=webSt.cut;st.saw=webSt.saw;st.done=webSt.done;out=webSt.full||webSt.think}else{out=firstAnswer;st.full=firstAnswer}
+          if(webSt.full){st.full=webSt.full;st.think=webSt.think;st.finish=webSt.finish;st.cut=webSt.cut;st.saw=webSt.saw;st.done=webSt.done;out=webSt.full}else{out=firstAnswer;st.full=firstAnswer}
         }catch(searchAnswerError){if(searchAnswerError.name==="AbortError")throw searchAnswerError;out=firstAnswer;st.full=firstAnswer}
       }
     }
     if(out){assistantMsg.content=out;finishBubble(bubble,out,st)}
-    else{h.pop();h.pop();bubble.innerHTML='<span style="color:var(--mute)">Server tidak mengirim jawaban untuk model ini. Coba kirim ulang atau ganti model.</span>'+(st.raw?'<div style="white-space:pre-wrap;font-size:11px;color:var(--mute);margin-top:6px">Respons mentah: '+esc(st.raw.slice(0,300))+'</div>':'')}
+    else{h.pop();h.pop();bubble.innerHTML='<span style="color:var(--mute)">Model belum mengirim jawaban akhir. Coba kirim ulang atau pilih model lain.</span>'+(st.raw?'<div style="white-space:pre-wrap;font-size:11px;color:var(--mute);margin-top:6px">Respons mentah: '+esc(st.raw.slice(0,300))+'</div>':'')}
   }catch(err){
     if(err.name!=="AbortError"){bubble.remove();const lm=h[h.length-1];addMsg("error","Gagal: "+err.message+(lm&&Array.isArray(lm.content)?" Model ini mungkin belum mendukung foto, coba pilih model yang ada VL-nya (nemotron-3.5-super-vl).":""));if(h[h.length-1]?.role==="assistant")h.pop();if(h[h.length-1]?.role==="user")h.pop()}
     else if(st.full){const last=h[h.length-1];if(last&&last.role==="assistant")last.content=st.full;finishBubble(bubble,st.full,{cut:true})}
