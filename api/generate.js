@@ -71,14 +71,34 @@ function parseBody(req) {
   return new Promise((resolve, reject) => { const chunks=[]; req.on('data',c=>chunks.push(c)); req.on('end',()=>{try{resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}'))}catch(e){reject(e)}}); req.on('error',reject); });
 }
 function extractText(choice) {
-  let d = choice && choice.delta && choice.delta.content != null ? choice.delta.content : choice && choice.message && choice.message.content != null ? choice.message.content : '';
+  let d = choice && choice.delta && choice.delta.content != null ? choice.delta.content
+    : choice && choice.message && choice.message.content != null ? choice.message.content
+    : choice && choice.text != null ? choice.text : '';
   if (Array.isArray(d)) d = d.map(x => typeof x === 'string' ? x : (x.text || x.content || '')).join('');
   return typeof d === 'string' ? d : '';
+}
+function consumeSSELine(line, state) {
+  const item = String(line || '').trim();
+  if (!item.startsWith('data:')) return;
+  const data = item.slice(5).trim();
+  if (!data || data === '[DONE]') return;
+  try {
+    const parsed = JSON.parse(data);
+    const choice = parsed.choices && parsed.choices[0];
+    if (!choice) return;
+    if (choice.finish_reason) state.finish = choice.finish_reason;
+    const text = extractText(choice);
+    if (text) state.content += text;
+  } catch (_) {}
 }
 async function runJob(s, id, payload) {
   let job = await readJob(s, id);
   if (!job || job.status === 'cancelled') return;
   let content = job.content || '', finish = job.finish || null, lastWrite = Date.now(), lastCancelCheck = 0;
+  // Tandai job berjalan sejak upstream mulai diproses agar UI tidak tertahan
+  // pada status queued ketika provider membutuhkan waktu untuk token pertama.
+  job = { ...job, status: 'running', updatedAt: Date.now() };
+  await writeJob(s, id, job);
   const persist = async status => {
     const current = await readJob(s, id);
     if (current && current.status === 'cancelled') return false;
@@ -112,11 +132,18 @@ async function runJob(s, id, payload) {
       buffer += chunk.toString('utf8');
       const lines = buffer.split(/\r?\n/); buffer = lines.pop() || '';
       for (const line of lines) {
-        const item = line.trim(); if (!item.startsWith('data:')) continue;
-        const data = item.slice(5).trim(); if (!data || data === '[DONE]') continue;
-        try { const j = JSON.parse(data), c = j.choices && j.choices[0]; if (c) { if (c.finish_reason) finish = c.finish_reason; const t = extractText(c); if (t) content += t; } } catch (_) {}
+        const state = { content, finish };
+        consumeSSELine(line, state);
+        content = state.content; finish = state.finish;
       }
-      if (Date.now() - lastWrite > 3000) { lastWrite = Date.now(); if (!(await persist('running'))) { upstream.destroy(); return; } }
+      if (Date.now() - lastWrite > 1500) { lastWrite = Date.now(); if (!(await persist('running'))) { upstream.destroy(); return; } }
+    }
+    // Beberapa upstream mengirim event SSE terakhir tanpa newline penutup.
+    // Proses sisa buffer agar potongan jawaban terakhir tidak hilang.
+    if (buffer.trim()) {
+      const state = { content, finish };
+      consumeSSELine(buffer, state);
+      content = state.content; finish = state.finish;
     }
     if (!content.trim()) {
       const fallbackHeaders = { 'Content-Type': 'application/json' }; if (API_KEY) fallbackHeaders.Authorization = 'Bearer ' + API_KEY;
