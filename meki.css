@@ -152,9 +152,7 @@ body.image-view-open{overflow:hidden}
 .sent-file-meta small{font-size:11px;opacity:.72;margin-top:3px}
 .user-caption{margin-top:7px;white-space:pre-wrap;overflow-wrap:anywhere}
 .msg.user.has-images .sent-files{margin-top:7px}
-.meki-toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:150;max-width:min(92vw,440px);padding:11px 16px;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--ink);box-shadow:0 12px 35px rgba(0,0,0,.28);font-size:13px;opacity:0;pointer-events:none;transform:translate(-50%,12px);transition:opacity .18s,transform .18s}
-.meki-toast.show{opacity:1;transform:translate(-50%,0)}
-.meki-toast[data-type="error"]{border-color:#d66b61}.meki-toast[data-type="warning"]{border-color:#c69b45}
+.meki-toast[data-type="warning"]{border-color:#c69b45}
 button,textarea,input{font-family:inherit}
 button{-webkit-tap-highlight-color:transparent}
 input[type="file"]{display:none}
@@ -181,3 +179,7 @@ body{height:100%;height:100dvh;min-height:0;overflow:hidden}
   #send,#attBtn,#micBtn{width:42px;height:42px}
   textarea{min-height:42px}
 }
+
+.meki-toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));z-index:150;max-width:min(92vw,440px);padding:11px 16px;border:1px solid var(--line);border-radius:13px;background:var(--panel);color:var(--ink);box-shadow:0 12px 35px rgba(0,0,0,.28);font-size:13px;opacity:0;pointer-events:none;transform:translate(-50%,12px);transition:opacity .18s,transform .18s}
+.meki-toast.show{opacity:1;transform:translate(-50%,0)}
+.meki-toast[data-type="error"]{border-color:#d66b61}
