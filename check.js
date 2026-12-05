@@ -5,7 +5,7 @@ let model=localStorage.getItem("meki_selected_model")||"deepseek-v4.1-flash",his
 let cur=null,chats=[],chatsLoaded=false;
 const activeTasks=new Map();
 function currentTask(){return cur?activeTasks.get(cur.id)||null:null}
-function refreshGenerationUI(){const t=currentTask();busy=!!t;ctrl=t?t.controller:null;$ ("send").disabled=false;setSendState(!!t);if(t){$("send").dataset.stop="1"}else delete $("send").dataset.stop;renderList()}
+function refreshGenerationUI(){const b=$("send"),t=currentTask();busy=!!t;ctrl=t?t.controller:null;b.disabled=false;setSendState(!!t);if(t)b.dataset.stop="1";else delete b.dataset.stop;renderList()}
 function taskStatus(chat){return activeTasks.has(chat.id)}
 const PERSONAS = window.MEKI_CONFIG.PERSONAS;
 Object.keys(PERSONAS).forEach(name=>{const b=document.createElement("button");b.type="button";b.className="dd-item";b.dataset.person=name;b.setAttribute("role","option");b.innerHTML="<span>"+name+"</span><span></span>";b.onclick=()=>{personality=name;$("personLabel").textContent=name;document.querySelectorAll("[data-person]").forEach(x=>{const on=x.dataset.person===name;x.classList.toggle("on",on);x.lastChild.textContent=on?"✓":""});togglePerson(false);localStorage.setItem("meki_personality",name)};$("personMenu").appendChild(b)});
@@ -248,7 +248,7 @@ async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
     if(data.status==="completed"){st.done=true;break}
     if(data.status==="failed")throw new Error(data.error||"Generation gagal");
     if(data.status==="cancelled"){st.cut=!!st.full;break}
-    await new Promise((resolve,reject)=>{const t=setTimeout(resolve,900);sig.addEventListener("abort",()=>{clearTimeout(t);reject(new DOMException("Aborted","AbortError"))},{once:true})});
+    await new Promise((resolve,reject)=>{const t=setTimeout(resolve,1400);sig.addEventListener("abort",()=>{clearTimeout(t);reject(new DOMException("Aborted","AbortError"))},{once:true})});
   }
   if(!st.full.trim())throw new Error("Model tidak mengirim teks jawaban. Coba pilih model lain atau kirim ulang.");
 }
@@ -454,7 +454,7 @@ function setSendState(stopping){
   if(stopping){b.setAttribute("aria-label","Stop generating");b.title="Stop generating";$("sendIcon").innerHTML='<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>';}
   else{b.setAttribute("aria-label","Kirim");b.title="Kirim";$("sendIcon").innerHTML='<path d="M12 19V5M5 12l7-7 7 7"/>';}
 }
-$("send").onclick=e=>{const task=currentTask();if(task){task.controller.abort();$("send").disabled=true;$("send").title="Menghentikan…"}};
+$("send").onclick=e=>{const task=currentTask();if(task){e.preventDefault();e.stopPropagation();task.controller.abort();$("send").disabled=true;$("send").title="Menghentikan…"}};
 $("form").onsubmit=e=>{e.preventDefault();if(currentTask())return;const t=$("input").value;if(!t.trim()&&!pend.length)return;const files=pend.slice();pend=[];renderThumbs();$("input").value="";autosize();send(t,files)};
 $("input").addEventListener("input",autosize);
 $("input").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();$("form").requestSubmit()}});
