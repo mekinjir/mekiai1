@@ -5,7 +5,7 @@ module.exports = async (req, res) => {
   const send = (status, data) => { res.statusCode = status; res.end(JSON.stringify(data)); };
   if (req.method !== 'POST') return send(405, { error: 'Method not allowed' });
   const key = API_KEY;
-  if (!key) return send(503, { error: 'Web Search belum dikonfigurasi. Isi API_KEY di api/search.js.' });
+  if (!key) return send(200, { skipped: true, results: [] });
   let body = req.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch (_) { body = {}; } }
   const query = body && typeof body.query === 'string' ? body.query.trim().slice(0, 500) : '';
@@ -17,10 +17,10 @@ module.exports = async (req, res) => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({ api_key: key, query, search_depth: 'advanced', topic: 'general', max_results: 5, include_answer: false, include_raw_content: false })
+      body: JSON.stringify({ api_key: key, query, search_depth: 'basic', topic: 'general', max_results: 5, include_answer: false, include_raw_content: false })
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) return send(response.status === 401 || response.status === 403 ? 502 : 502, { error: data.detail || data.message || 'Provider pencarian menolak permintaan' });
+    if (!response.ok) { return send(200, { skipped: true, results: [] }); }
     const results = (Array.isArray(data.results) ? data.results : []).slice(0, 5).map(x => ({
       title: String(x.title || x.url || 'Sumber web').slice(0, 220),
       url: String(x.url || '').slice(0, 1000),
@@ -29,6 +29,6 @@ module.exports = async (req, res) => {
     })).filter(x => /^https?:\/\//i.test(x.url));
     return send(200, { query, results });
   } catch (e) {
-    return send(502, { error: e.name === 'AbortError' ? 'Pencarian web timeout' : 'Gagal menghubungi layanan pencarian' });
+    return send(200, { skipped: true, results: [] });
   } finally { clearTimeout(timer); }
 };
