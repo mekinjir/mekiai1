@@ -248,7 +248,7 @@ async function getReply(msgs,bubble,sig,st,pre,selectedModel,onDelta,tokenCap){
     if(data.status==="completed"){st.done=true;break}
     if(data.status==="failed")throw new Error(data.error||"Generation gagal");
     if(data.status==="cancelled"){st.cut=!!st.full;break}
-    await new Promise((resolve,reject)=>{const t=setTimeout(resolve,1400);sig.addEventListener("abort",()=>{clearTimeout(t);reject(new DOMException("Aborted","AbortError"))},{once:true})});
+    await new Promise((resolve,reject)=>{const t=setTimeout(resolve,1000);sig.addEventListener("abort",()=>{clearTimeout(t);reject(new DOMException("Aborted","AbortError"))},{once:true})});
   }
   if(!st.full.trim())throw new Error("Model tidak mengirim teks jawaban. Coba pilih model lain atau kirim ulang.");
 }
@@ -366,13 +366,19 @@ async function cont(el){
   // Cukup ekor jawaban yang terpotong + instruksi; ini mengurangi latensi dan payload.
   const tail=base.length>14000?base.slice(-14000):base;
   chatRef.generationJobId="job_"+crypto.randomUUID().replace(/-/g,"");chatRef.generationPrefix=base;st.jobId=chatRef.generationJobId;save();
+  // Sertakan pertanyaan asli tepat sebelum jawaban yang terpotong.
+  // Tanpa pesan user tersebut, model hanya melihat jawaban assistant lalu
+  // diminta melanjutkan, sehingga beberapa provider membalas kosong/diam.
+  const previousUser = h.slice(0, -1).reverse().find(m => m && m.role === "user");
+  const originalRequest = previousUser ? previousUser.content : "Tolong lanjutkan jawaban assistant sebelumnya.";
   const msgs=[
     {role:"system",content:SYSTEM+"\n\nPERSONALITAS AKTIF: "+(PERSONAS[chatPersonality]||PERSONAS["MEKI DEFAULT"])},
+    {role:"user",content:originalRequest},
     {role:"assistant",content:tail},
-    {role:"user",content:"Lanjutkan jawaban sebelumnya tepat dari karakter terakhir. Jangan mengulang, jangan memberi pengantar, dan jangan mengulang isi yang sudah ada. Jika sedang di dalam code block, lanjutkan isi blok yang sama tanpa membuka pagar kode baru. Jika jawaban sebenarnya sudah selesai, cukup akhiri secara wajar."}
+    {role:"user",content:"Lanjutkan jawaban yang terpotong tepat dari bagian terakhir. Pertahankan konteks dan format jawaban sebelumnya. Jangan mengulang kalimat atau kode yang sudah diberikan. Jika jawaban sebelumnya berisi kode, lanjutkan kode yang sama dan tutup code block jika sudah selesai. Berikan isi lanjutan secara langsung, jangan hanya membalas tanda titik atau mengatakan sedang melanjutkan."}
   ];
   const merge=()=>{let c=st.full||"";if((base.match(/```/g)||[]).length%2&&/^\s*```/.test(c))c=c.replace(/^\s*```[^\n]*\n/,"");return base+c};
-  try{await getReplyRetry(msgs,el,task.controller.signal,st,base,chatModel,partial=>{last.content=partial;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==el)current.innerHTML=render(partial)}},4096);last.content=merge();finishBubble(el,last.content,st)}
+  try{await getReplyRetry(msgs,el,task.controller.signal,st,base,chatModel,partial=>{last.content=partial;if(cur===chatRef){const current=$("chat").querySelector(".msg.assistant:last-of-type");if(current&&current!==el)current.innerHTML=render(partial)}},8192);last.content=merge();finishBubble(el,last.content,st)}
   catch(err){if(err.name==="AbortError"){last.content=merge();finishBubble(el,last.content,{cut:true})}else{finishBubble(el,base,{cut:true});if(cur===chatRef)addMsg("error","Gagal melanjutkan: "+err.message)}}
   finally{delete chatRef.generationJobId;delete chatRef.generationPrefix;activeTasks.delete(chatRef.id);if(cur!==chatRef||document.hidden)chatRef.unread=true;save();if(cur===chatRef&&!el.isConnected)openChat(chatRef.id);refreshGenerationUI()}
 }
